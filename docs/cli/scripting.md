@@ -103,12 +103,13 @@ stream prints `page has no content stream`, and the update notice is plain
 text too. A script should branch on the exit code and treat stderr as text to
 show, not to parse.
 
-A file that cannot be parsed exits 2 on every command with
+The open error is the exception: it is always one JSON object, safe to
+parse. A file that cannot be parsed exits 2 on every command with
 `{"error":"malformed PDF: file is corrupt or invalid","detail":"..."}`. The
-`"error"` text stays fixed; `"detail"` is the parser's reason and changes with
-the file and the pdfcpu version. `diff` also adds `"file"`, the path of the
-side that failed, as you gave it. Encrypted and missing files carry `"error"`
-only.
+`"error"` text stays fixed and can be matched; `"detail"` is the parser's
+reason, text to show, and changes with the file and the pdfcpu version. `diff`
+also adds `"file"`, the path of the side that failed, as you gave it.
+Encrypted and missing files carry `"error"` only.
 
 Three outputs are separate machine formats rather than JSON: `dump stream
 --raw` (the decoded stream bytes), `dump stream --ops` (one JSON object per

@@ -146,6 +146,31 @@ func TestFileChangePlainTextRefusesOverwrittenFileAndCachesNothing(t *testing.T)
 	}
 }
 
+func TestFileChangePlainTextOfUnreadableFileIsNotMalformed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file read permission is a Unix mode bit")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	ins, path := openTempCopy(t, "minimal.pdf", "tab-pt-unreadable")
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+
+	doc, err := ins.GetPlainText(t.Context(), "tab-pt-unreadable")
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("GetPlainText of an unreadable file: err = %v, want a permission error", err)
+	}
+	if errors.Is(err, ErrMalformedPDF) {
+		t.Errorf("a permission error must not be reported as ErrMalformedPDF: %v", err)
+	}
+	if doc != nil {
+		t.Errorf("GetPlainText of an unreadable file returned a document")
+	}
+}
+
 func TestFileChangePlainTextRefusesDeletedFile(t *testing.T) {
 	ins, path := openTempCopy(t, "minimal.pdf", "tab-pt-deleted")
 	if err := os.Remove(path); err != nil {

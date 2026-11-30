@@ -21,10 +21,20 @@ func TestPdfcoreValidatorRejectedShapesOpenUnitTest(t *testing.T) {
 	}
 }
 
-// The CLI tests for the open error's detail and diff's file field.
+// The CLI tests for the open error's detail and diff's file field, including
+// the direct handleOpenError cases for prefix stripping and an empty detail.
 func TestCLIOpenErrorDetailUnitTests(t *testing.T) {
-	out, err := runGoTest(t, "-count=1", "-run", "TestOpenError_", "./cmd/cli/")
+	out, err := runGoTest(t, "-count=1", "-run", "TestOpenError_|TestHandleOpenError_", "./cmd/cli/")
 	if err != nil {
 		t.Fatalf("cmd/cli tests failed: %v\n%s", err, out)
+	}
+}
+
+// The pdfcore tests that an unreadable file is a permission error, not a
+// malformed PDF, at open and in the plain text view.
+func TestPdfcoreUnreadableFileUnitTests(t *testing.T) {
+	out, err := runGoTest(t, "-count=1", "-run", "TestOpenUnreadableFile|TestFileChangePlainTextOfUnreadableFileIsNotMalformed", "./internal/pdfcore/")
+	if err != nil {
+		t.Fatalf("pdfcore unit tests failed: %v\n%s", err, out)
 	}
 }

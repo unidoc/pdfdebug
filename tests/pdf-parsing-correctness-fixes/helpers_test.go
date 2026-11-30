@@ -20,6 +20,9 @@ var (
 // buildCLI compiles the pdfdebug CLI once per run and returns its path.
 func buildCLI(t *testing.T) string {
 	t.Helper()
+	// Resolved before Do: a t.Fatalf inside Do would still mark the Once done
+	// and leave every later test with an empty binary path.
+	root := projectRoot(t)
 	cliBuildOnce.Do(func() {
 		name := "pdfdebug"
 		if runtime.GOOS == "windows" {
@@ -32,7 +35,7 @@ func buildCLI(t *testing.T) string {
 		}
 		bin := filepath.Join(dir, name)
 		cmd := exec.Command("go", "build", "-o", bin, "./cmd/cli/")
-		cmd.Dir = projectRoot(t)
+		cmd.Dir = root
 		if out, err := cmd.CombinedOutput(); err != nil {
 			cliBuildErr = "go build ./cmd/cli/: " + err.Error() + "\n" + string(out)
 			return
