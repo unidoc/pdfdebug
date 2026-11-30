@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 )
 
@@ -71,12 +72,13 @@ func (ins *Inspector) GetPlainText(ctx context.Context, tabID string) (*PlainTex
 	})
 	if err != nil {
 		// Bypass wrapPDFError for the context termination sentinels,
-		// ErrUnsupportedPDF (the 4 GiB ceiling guard), ErrFileChanged and
-		// ErrFileBusy so errors.Is survives across the boundary. The wrapper's
-		// %v verb stringifies the inner error and severs the chain; a context
-		// termination, a changed file or a busy file would otherwise read as a
-		// misleading "malformed PDF", and the sentinel contracts would break.
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrUnsupportedPDF) || errors.Is(err, ErrFileChanged) || errors.Is(err, ErrFileBusy) {
+		// ErrUnsupportedPDF (the 4 GiB ceiling guard), ErrFileChanged,
+		// ErrFileBusy and permission errors so errors.Is survives across the
+		// boundary. The wrapper's %v verb stringifies the inner error and severs
+		// the chain; a context termination, a changed, busy or unreadable file
+		// would otherwise read as a misleading "malformed PDF", and the sentinel
+		// contracts would break.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrUnsupportedPDF) || errors.Is(err, ErrFileChanged) || errors.Is(err, ErrFileBusy) || errors.Is(err, fs.ErrPermission) {
 			return nil, err
 		}
 		return nil, wrapPDFError(err)
