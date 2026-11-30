@@ -358,6 +358,27 @@ func (a *app) clickAt(x, y float64) {
 	a.dispatchClick(fmt.Sprintf("const x = %g, y = %g;", x, y))
 }
 
+// typeInto sets the value of the input matching selector through the native
+// value setter and dispatches an input event, so React's onChange sees it.
+func (a *app) typeInto(selector, text string) {
+	a.t.Helper()
+	sel, _ := json.Marshal(selector)
+	val, _ := json.Marshal(text)
+	var res struct {
+		Error string `json:"error"`
+	}
+	a.mustJS(`const el = document.querySelector(`+string(sel)+`);
+	if (!el) return {error: 'no element matches ' + `+string(sel)+`};
+	el.focus();
+	const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+	setter.call(el, `+string(val)+`);
+	el.dispatchEvent(new Event('input', {bubbles: true}));
+	return {error: ''};`, &res)
+	if res.Error != "" {
+		a.t.Fatalf("type into %s: %s", selector, res.Error)
+	}
+}
+
 // poll checks cond until it holds or the deadline passes.
 func (a *app) poll(what string, deadline time.Duration, cond func() bool) {
 	a.t.Helper()

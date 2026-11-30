@@ -197,12 +197,21 @@ func treeNodeTypeMeta(n *treeNodeOutput) string {
 }
 
 // handleOpenError classifies an Open error and writes a JSON error to stderr.
-// A malformed-PDF error keeps its fixed text and adds the parser's reason as
-// detail; file, when not empty, names the file that failed to parse.
+// A malformed-PDF or unsupported-encryption error keeps its fixed text and
+// adds the parser's reason as detail. file, when not empty, names the file
+// that failed on a malformed, wrong-password or unsupported-encryption error.
 func handleOpenError(err error, file string) int {
 	switch {
 	case errors.Is(err, pdfcore.ErrEncryptedPDF):
 		writeJSONError(os.Stderr, "encrypted PDF: password required")
+	case errors.Is(err, pdfcore.ErrWrongPassword):
+		writeOpenErrorJSON(os.Stderr, openErrorJSON{Error: pdfcore.ErrWrongPassword.Error(), File: file})
+	case errors.Is(err, pdfcore.ErrUnsupportedEncryption):
+		writeOpenErrorJSON(os.Stderr, openErrorJSON{
+			Error:  pdfcore.ErrUnsupportedEncryption.Error(),
+			Detail: strings.TrimPrefix(err.Error(), pdfcore.ErrUnsupportedEncryption.Error()+": "),
+			File:   file,
+		})
 	case errors.Is(err, pdfcore.ErrMalformedPDF):
 		detail := strings.TrimPrefix(err.Error(), pdfcore.ErrMalformedPDF.Error()+": ")
 		if detail == err.Error() {

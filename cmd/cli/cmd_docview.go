@@ -26,6 +26,7 @@ func parseDocViewFlags(resource string, args []string) (filePath string, f docVi
 
 	fs := flag.NewFlagSet("dump "+resource, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	if err := fs.Parse(args); err != nil {

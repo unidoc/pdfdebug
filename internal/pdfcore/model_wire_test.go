@@ -31,6 +31,8 @@ func TestDocumentInfoWireShape(t *testing.T) {
 		PageCount: 3,
 		FileSize:  4096,
 		Error:     "",
+
+		AuthenticatedAs: AuthenticatedAsUser,
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -42,7 +44,7 @@ func TestDocumentInfoWireShape(t *testing.T) {
 	}
 	// The exact camelCase keys the frontend reads (see useDocumentState.tsx
 	// OPEN_DOCUMENT and the document:opened payload contract in project-context).
-	wantKeys := []string{"tabId", "fileName", "filePath", "pageCount", "fileSize", "error"}
+	wantKeys := []string{"tabId", "fileName", "filePath", "pageCount", "fileSize", "error", "authenticatedAs"}
 	for _, k := range wantKeys {
 		if _, ok := got[k]; !ok {
 			t.Errorf("DocumentInfo JSON missing key %q (case-sensitive) -- an alpha.96 struct-tag drift would silently break the document:opened payload destructuring\nraw: %s", k, raw)

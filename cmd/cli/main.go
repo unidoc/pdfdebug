@@ -35,6 +35,7 @@ func run(env *noticeEnv, args []string) int {
 // dispatch routes args (program name first) to a command handler and returns
 // its exit code.
 func dispatch(args []string) int {
+	runPassword = runPasswordState{}
 	if len(args) < 2 {
 		printUsage(os.Stderr)
 		return 1
@@ -258,6 +259,7 @@ func requirePositionals(fs *flag.FlagSet, want int, usage string) bool {
 func parseDumpFlags(name string, args []string) (*flag.FlagSet, dumpFlags, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // suppress default flag error output
+	addPasswordFlag(fs, args)
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	depthFlag := fs.Int("depth", 0, "Max tree depth (0 = unlimited)")
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")

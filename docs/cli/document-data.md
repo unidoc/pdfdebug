@@ -7,7 +7,7 @@ Back to the [CLI usage guide](../cli-usage.md).
 
 ### `dump embedded`
 
-`pdfdebug dump embedded [--json] [--ref "N G R" | --name NAME] <file>`
+`pdfdebug dump embedded [--json] [--ref "N G R" | --name NAME] [--password[=VALUE]] <file>`
 
 Lists attachments and associated files with their name, relationship, MIME
 type, size and references. `--ref` or `--name` writes one file's raw bytes to
@@ -16,13 +16,13 @@ or the one that does has no `/EmbeddedFile` stream.
 
 ### `dump metadata`
 
-`pdfdebug dump metadata [--json] [--pretty] <file>`
+`pdfdebug dump metadata [--json] [--pretty] [--password[=VALUE]] <file>`
 
 Prints the `/Info` dictionary fields and the XMP packet.
 
 ### `dump signatures`
 
-`pdfdebug dump signatures [--json] [--pretty] [--export-cms FILE] [--export-certs DIR] [--field NAME] <file>`
+`pdfdebug dump signatures [--json] [--pretty] [--export-cms FILE] [--export-certs DIR] [--field NAME] [--password[=VALUE]] <file>`
 
 Decomposes each signature field: signer, certificate chain and ByteRange
 coverage. It never says whether a signature is trusted or valid. BER-encoded

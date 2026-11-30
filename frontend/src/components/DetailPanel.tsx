@@ -9,10 +9,11 @@ import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Events } from '@wailsio/runtime';
 import { DocumentCompareActive } from '../../bindings/events/index.js';
-import { GetObjectDetail, GetContentStream, GetImageData, DescribeImage, SaveImageToFile, GetReverseRefs, GetFontView, GetSignatures, OpenFile, OpenFileDialog, CloseDocument, GetTreeRoot, GetChildren } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js';
+import { GetObjectDetail, GetContentStream, GetImageData, DescribeImage, SaveImageToFile, GetReverseRefs, GetFontView, GetSignatures, OpenFileDialog, CloseDocument, GetTreeRoot, GetChildren } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js';
 import { ContentStreamData, DocumentInfo, ImageData as PdfImageData } from '../../bindings/unidoc-pdf-debugger/internal/pdfcore/models.js';
 import { useAppState, useAppDispatch, type TreeNode } from '../hooks/useDocumentState';
 import { extractErrorMessage } from '../lib/extractErrorMessage';
+import { openFileOrAskPassword } from '../hooks/usePDFService';
 import { FILE_MISSING_MESSAGE, isFileChangedMessage } from '../lib/fileChange';
 import { checkDiskStatus, markTabFromDiskCheck } from '../lib/diskCheck';
 import { formatTimestamp } from '../lib/formatTimestamp';
@@ -709,8 +710,9 @@ function DetailPanelInner() {
   /**
    * Pick a second PDF to diff against the active document. Opens a
    * native file dialog, loads the chosen file into the shared inspector as a new
-   * tab, and stores its tab ID as the diff's right-hand side. A cancelled dialog
-   * (empty selection) is a no-op.
+   * tab, and stores its tab ID as the diff's right-hand side. A file that needs
+   * a password asks for it. A cancelled dialog (empty selection) or password
+   * prompt is a no-op.
    */
   const handlePickDiffFile = useCallback(() => {
     setDiffError(null);
@@ -719,7 +721,7 @@ function DetailPanelInner() {
       .then((paths: unknown) => {
         const list = Array.isArray(paths) ? (paths as string[]) : [];
         if (list.length === 0) return; // cancelled
-        return OpenFile(list[0]).then((info: unknown) => {
+        return openFileOrAskPassword(list[0]).then((info: unknown) => {
           const di = info as { tabId?: string } | null;
           if (!di?.tabId) return;
           // If the panel unmounted OR the active document changed while the
@@ -747,14 +749,15 @@ function DetailPanelInner() {
 
   /**
    * Parses the active tab's file again backend-only and shows it as the Diff
-   * right side. The same discard rule as a picked file applies: if the active
+   * right side, asking for the password when the file needs one; a cancelled
+   * prompt leaves the Diff view as it was. The same discard rule as a picked file applies: if the active
    * tab changed or the panel unmounted meanwhile, the new document is closed.
    */
   const runCompare = useCallback((req: CompareConfirm) => {
     if (comparingRef.current) return;
     comparingRef.current = true;
     setDiffError(null);
-    OpenFile(req.filePath)
+    openFileOrAskPassword(req.filePath)
       .then((info: unknown) => {
         const di = info as DocumentInfo | null;
         if (!di?.tabId) return;

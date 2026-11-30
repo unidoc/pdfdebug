@@ -29,6 +29,7 @@ func parseByRefFlags(resource string, args []string, withRaw, withMetadata bool)
 
 	fs := flag.NewFlagSet("dump "+resource, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	refFlag := fs.String("ref", "", `Object reference in "N G R" or obj:G:N form`)
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")

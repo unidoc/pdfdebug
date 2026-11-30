@@ -8,7 +8,7 @@ import (
 
 // descriptionColumn is the 1-based column where every single-line command
 // description in printUsage's Commands block starts.
-const descriptionColumn = 53
+const descriptionColumn = 66
 
 // usageText renders printUsage into a string.
 func usageText(t *testing.T) string {

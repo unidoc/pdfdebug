@@ -28,6 +28,8 @@ import (
 
 	pdfcpu_api "github.com/pdfcpu/pdfcpu/pkg/api"
 	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+
+	"unidoc-pdf-debugger/internal/pdfcore"
 )
 
 // minimalPDFContent returns a valid single-page PDF as raw bytes.
@@ -1035,6 +1037,79 @@ func TestGenerateFixtures(t *testing.T) {
 			t.Fatalf("failed to create encrypted.pdf: %v", err)
 		}
 	})
+
+	// testdata/encryption holds content-stream.pdf encrypted with the user
+	// password userpw and the owner password ownerpw in three variants per
+	// algorithm: user-owner (both set), owner-only (empty user password) and
+	// empty-owner (user password userpw, /O computed from the empty owner
+	// password). pdfcpu refuses an empty owner password, so the empty-owner
+	// files pass one that hashes as empty: the 32-byte password padding
+	// string for R2-R4, and a soft hyphen, which SASLprep maps to nothing, for
+	// R5. pdfcpu writes RC4-40 as R2, RC4-128 and AES-128 as R4, and AES-256
+	// as R5 for this PDF 1.4 source.
+	//
+	// These four are built with qpdf, not regenerated here (qpdf 12.4.2,
+	// source testdata/content-stream.pdf):
+	//
+	//	rc4-128-r3-user-owner.pdf: qpdf --allow-weak-crypto --encrypt --user-password=userpw --owner-password=ownerpw --bits=128 --use-aes=n -- content-stream.pdf rc4-128-r3-user-owner.pdf
+	//	aes-256-r6-user-owner.pdf: qpdf --encrypt --user-password=userpw --owner-password=ownerpw --bits=256 -- content-stream.pdf aes-256-r6-user-owner.pdf
+	//	aes-256-r6-owner-only.pdf: qpdf --encrypt --user-password= --owner-password=ownerpw --bits=256 -- content-stream.pdf aes-256-r6-owner-only.pdf
+	//	aes-256-r6-empty-owner.pdf: qpdf --encrypt --user-password=userpw --owner-password= --bits=256 --allow-insecure -- content-stream.pdf aes-256-r6-empty-owner.pdf
+	const passwordPad = "\x28\xbf\x4e\x5e\x4e\x75\x8a\x41\x64\x00\x4e\x56\xff\xfa\x01\x08" +
+		"\x2e\x2e\x00\xb6\xd0\x68\x3e\x80\x2f\x0c\xa9\xfe\x64\x53\x69\x7a"
+	encryptionFixtures := []struct {
+		name            string
+		aes             bool
+		bits            int
+		userPW, ownerPW string
+		// openWith is the password that opens the file as role; "" opens it
+		// with no password.
+		openWith, role string
+	}{
+		{"rc4-40-user-owner.pdf", false, 40, "userpw", "ownerpw", "userpw", pdfcore.AuthenticatedAsUser},
+		{"rc4-40-owner-only.pdf", false, 40, "", "ownerpw", "", pdfcore.AuthenticatedAsUser},
+		{"rc4-40-empty-owner.pdf", false, 40, "userpw", passwordPad, "", pdfcore.AuthenticatedAsOwner},
+		{"rc4-128-user-owner.pdf", false, 128, "userpw", "ownerpw", "userpw", pdfcore.AuthenticatedAsUser},
+		{"rc4-128-owner-only.pdf", false, 128, "", "ownerpw", "", pdfcore.AuthenticatedAsUser},
+		{"rc4-128-empty-owner.pdf", false, 128, "userpw", passwordPad, "", pdfcore.AuthenticatedAsOwner},
+		{"aes-128-user-owner.pdf", true, 128, "userpw", "ownerpw", "userpw", pdfcore.AuthenticatedAsUser},
+		{"aes-128-owner-only.pdf", true, 128, "", "ownerpw", "", pdfcore.AuthenticatedAsUser},
+		{"aes-128-empty-owner.pdf", true, 128, "userpw", passwordPad, "", pdfcore.AuthenticatedAsOwner},
+		{"aes-256-r5-user-owner.pdf", true, 256, "userpw", "ownerpw", "userpw", pdfcore.AuthenticatedAsUser},
+		{"aes-256-r5-owner-only.pdf", true, 256, "", "ownerpw", "", pdfcore.AuthenticatedAsUser},
+		{"aes-256-r5-empty-owner.pdf", true, 256, "userpw", "\u00ad", "", pdfcore.AuthenticatedAsOwner},
+	}
+	for _, fx := range encryptionFixtures {
+		path := filepath.Join("encryption", fx.name)
+		t.Run(path, func(t *testing.T) {
+			if _, err := os.Stat(path); err == nil {
+				t.Skip(path + " already exists")
+			}
+			if err := os.MkdirAll("encryption", 0755); err != nil {
+				t.Fatal(err)
+			}
+			conf := pdfcpu_model.NewRC4Configuration(fx.userPW, fx.ownerPW, fx.bits)
+			if fx.aes {
+				conf = pdfcpu_model.NewAESConfiguration(fx.userPW, fx.ownerPW, fx.bits)
+			}
+			if err := pdfcpu_api.EncryptFile(context.Background(), "content-stream.pdf", path, conf); err != nil {
+				t.Fatalf("failed to create %s: %v", path, err)
+			}
+			ins := pdfcore.NewInspector()
+			var info *pdfcore.DocumentInfo
+			var err error
+			if fx.openWith == "" {
+				info, err = ins.Open("gen", path)
+			} else {
+				info, err = ins.OpenWithPassword("gen", path, fx.openWith)
+			}
+			if err != nil || info.AuthenticatedAs != fx.role {
+				os.Remove(path)
+				t.Fatalf("%s does not open as %s: %v", path, fx.role, err)
+			}
+			_ = ins.Close("gen")
+		})
+	}
 
 	t.Run("fonts-mixed.pdf", func(t *testing.T) {
 		if _, err := os.Stat("fonts-mixed.pdf"); err == nil {

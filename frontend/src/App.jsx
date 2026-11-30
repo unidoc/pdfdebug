@@ -7,7 +7,7 @@ import { Events, Screens, Window } from '@wailsio/runtime'
 import { DocumentBatchComplete, DocumentBatchStart, DocumentDiskStatus, DocumentError, DocumentLoadStart, DocumentOpened, DocumentReloadActive, NavigateBack, NavigateForward, NavigateGoToPage, NavigateStateChanged, PaletteOpen } from '../bindings/events/index.js'
 import { ConsumePendingOpenFiles, SetWatchedTabs } from '../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js'
 import { AppProvider, useAppState, useAppDispatch } from './hooks/useDocumentState'
-import { mapErrorMessage, openPDFFile, recordRecentFile } from './hooks/usePDFService'
+import { mapErrorMessage, openPDFFile, openPDFFileWithPassword, recordRecentFile } from './hooks/usePDFService'
 import { useWindowPersistence } from './hooks/useWindowPersistence'
 import { isInTextField } from './hooks/useFindBar'
 import { computeRestorePlan } from './lib/windowGeometryGuard'
@@ -20,6 +20,7 @@ import { PdfcpuBanner } from './components/PdfcpuBanner'
 import { TabBar } from './components/TabBar'
 import { BatchOpenDialog } from './components/BatchOpenDialog'
 import { AboutDialog } from './components/AboutDialog'
+import { PasswordDialog } from './components/PasswordDialog'
 import { CommandPalette } from './components/CommandPalette/CommandPalette'
 import { UpdateNotifier } from './components/UpdateNotifier'
 import { openPalette, useCommandPalette } from './hooks/useCommandPalette'
@@ -36,7 +37,7 @@ const SHORTCUT_ECHO_MS = 1000
  * document open/error handling to the app reducer.
  */
 function AppContent() {
-  const { tabs, activeTabId, documentError, documentWarning } = useAppState()
+  const { tabs, activeTabId, documentError, documentWarning, batchOpenCancelled } = useAppState()
   const dispatch = useAppDispatch()
   // Mount the Cmd+K global keyboard listener exactly once at App level.
   useCommandPalette()
@@ -57,6 +58,8 @@ function AppContent() {
   // Ref mirrors tabs for use inside event handler closures without stale captures
   const tabsRef = useRef(tabs)
   useEffect(() => { tabsRef.current = tabs }, [tabs])
+  const batchCancelledRef = useRef(batchOpenCancelled)
+  useEffect(() => { batchCancelledRef.current = batchOpenCancelled }, [batchOpenCancelled])
   const activeTabIdRef = useRef(activeTabId)
   useEffect(() => { activeTabIdRef.current = activeTabId }, [activeTabId])
 
@@ -175,8 +178,55 @@ function AppContent() {
       }
     })
 
+    // A Go-side open of a file that needs a password asks for it here and
+    // opens the file through OpenFileWithPassword. The Go side recorded only
+    // successes in Open Recent, so a success here records the file.
+    /**
+     * @param {string} path
+     * @param {string | null} extraWarning the Go side's advisory that rode on this file's open
+     */
+    async function openAfterPasswordRequired(path, extraWarning) {
+      try {
+        const result = await openPDFFileWithPassword(path)
+        if (result === null) {
+          dispatch({ type: 'OPENING_END' })
+          return
+        }
+        dispatchOpenedDocument(dispatch, tabsRef.current, {
+          tabId: result.tabId,
+          fileName: result.fileName,
+          filePath: result.filePath,
+          pageCount: result.pageCount,
+          rootNode: result.rootNode,
+          rootChildren: result.rootChildren,
+        })
+        const warning = [result.warning, extraWarning].filter(Boolean).join(' ')
+        if (warning) {
+          dispatch({ type: 'SET_DOCUMENT_WARNING', payload: { message: warning } })
+        }
+        await recordRecentFile(path)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message: mapErrorMessage(msg) } })
+      }
+    }
+
+    // While a Go-side batch runs, files that need a password wait for its
+    // document:batch-complete, so documents opened through the dialog are
+    // single opens and leave the batch counts alone. A cancelled batch drops
+    // them.
+    let goBatchActive = false
+    /** @type {{ path: string, warning: string | null }[]} */
+    let passwordPaths = []
+
     const offError = Events.On(DocumentError, (event) => {
       const data = event?.data
+      if (data && data.passwordRequired && typeof data.filePath === 'string' && data.filePath) {
+        const warning = typeof data.warning === 'string' && data.warning ? data.warning : null
+        if (goBatchActive) passwordPaths.push({ path: data.filePath, warning })
+        else void openAfterPasswordRequired(data.filePath, warning)
+        return
+      }
       const msg = (data && data.message) || 'An unknown error occurred.'
       dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message: mapErrorMessage(msg) } })
     })
@@ -209,11 +259,20 @@ function AppContent() {
 
     const offBatchStart = Events.On(DocumentBatchStart, (event) => {
       const total = Number(event?.data?.total) || 0
-      if (total > 0) dispatch({ type: 'BATCH_OPEN_START', payload: { total } })
+      if (total > 0) {
+        goBatchActive = true
+        dispatch({ type: 'BATCH_OPEN_START', payload: { total } })
+      }
     })
 
     const offBatchComplete = Events.On(DocumentBatchComplete, () => {
+      const cancelled = batchCancelledRef.current
       dispatch({ type: 'BATCH_OPEN_COMPLETE' })
+      goBatchActive = false
+      const pending = passwordPaths
+      passwordPaths = []
+      if (cancelled) return
+      for (const { path, warning } of pending) void openAfterPasswordRequired(path, warning)
     })
 
     // cold-start drain. STRICTLY AFTER the document:opened listener
@@ -242,10 +301,14 @@ function AppContent() {
       // successful open in the same drain. Surfacing the last error after all
       // opens keeps a failed path visible without blocking the others.
       let lastError = null
+      let openedAny = false
       const openAll = async () => {
         for (const path of paths) {
           try {
             const result = await openPDFFile(path)
+            // A cancelled password prompt opens nothing and shows no error.
+            if (result === null) continue
+            openedAny = true
             // A path already open, here or in a still-live previous session
             // after a dev-mode reload, keeps the new parse and frees the old one.
             dispatchOpenedDocument(dispatch, tabsRef.current, {
@@ -269,6 +332,8 @@ function AppContent() {
       await openAll()
       if (lastError !== null) {
         dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message: lastError } })
+      } else if (!openedAny) {
+        dispatch({ type: 'OPENING_END' })
       }
     }
     void drainPendingOpens()
@@ -446,6 +511,7 @@ function AppContent() {
       </div>
       <BatchOpenDialog />
       <AboutDialog />
+      <PasswordDialog />
       <CommandPalette />
       <UpdateNotifier />
       <ReloadToast />

@@ -167,6 +167,8 @@ export type AppAction =
   | { type: 'BATCH_OPEN_CANCEL' }
   | { type: 'BATCH_OPEN_COMPLETE' }
   | { type: 'OPENING_START'; payload: { fileName: string } }
+  // An open that ended with nothing opened and no error (a cancelled password prompt).
+  | { type: 'OPENING_END' }
   | { type: 'PUSH_RECENT_JUMP'; payload: { tabId: string; entry: RecentJump } }
   | { type: 'SET_FIND_CASE_SENSITIVE'; payload: { tabId: string; value: boolean } };
 
@@ -584,6 +586,13 @@ function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         isOpening: true,
         openingFileName: action.payload.fileName,
+      };
+    }
+    case 'OPENING_END': {
+      return {
+        ...state,
+        isOpening: false,
+        openingFileName: null,
       };
     }
     case 'PUSH_RECENT_JUMP': {

@@ -11,15 +11,19 @@ import (
 // change the file between the parse and the view read.
 var afterCLIOpen func(path string)
 
-// openForCLI creates an Inspector, opens the file under the "cli" tab, and
-// emits the non-fatal structural warning. On failure it classifies the error
-// via handleOpenError and returns a non-zero exit code; the inspector is nil in
-// that case. On success it returns the live inspector (the caller owns Close)
+// openForCLI creates an Inspector, opens the file under the "cli" tab with
+// the run's --password, and emits the non-fatal structural warning. On failure
+// it classifies the error via handleOpenError, or reports the password prompt
+// failure, and returns a non-zero exit code; the inspector is nil in that
+// case. On success it returns the live inspector (the caller owns Close)
 // alongside the document info and a zero exit code.
 func openForCLI(filePath string) (ins *pdfcore.Inspector, info *pdfcore.DocumentInfo, exitCode int) {
 	ins = pdfcore.NewInspector()
 
-	info, err := ins.Open("cli", filePath)
+	info, code, err := openWithRunPassword(ins, "cli", filePath, false)
+	if code != 0 {
+		return nil, nil, code
+	}
 	if err != nil {
 		return nil, nil, handleOpenError(err, "")
 	}

@@ -63,8 +63,35 @@
 // A file that cannot be parsed, on any command, draws exit 2 and
 // {"error":"malformed PDF: file is corrupt or invalid","detail":"<reason>"},
 // where "detail" is the parser's reason. `diff` also adds "file", the path of
-// the side that failed, as given. Encrypted and missing files carry only
-// "error".
+// the side that failed, as given. A missing file carries only "error".
+//
+// Every command takes --password for an encrypted file. --password=VALUE
+// passes the password and --password= the empty one; both write one stderr
+// warning before the open:
+// {"warning":"a password on the command line can be seen by other users; use --password with no value to be prompted"}.
+// A bare --password prompts with "Enter password: " on stderr and reads the
+// password with echo off from the terminal (/dev/tty, or CONIN$ on Windows),
+// never from stdin; an empty line is the empty password. With no terminal the
+// bare form is a usage error, the command's usage exit code, naming the
+// inline form: "--password needs a terminal to prompt; pass the password as
+// --password=VALUE" above the usage line. EOF at the prompt exits 2 with
+// {"error":"password prompt: no password read"} and an interrupt or SIGTERM with
+// {"error":"password prompt: interrupted"}, after the terminal is restored.
+// The password is never written to stdout or stderr. `diff` takes one
+// password for both files and prompts once; a file it does not open is tried
+// with the empty password before the wrong-password error. The encryption errors, exit 2 on
+// every command:
+//
+//	{"error":"encrypted PDF: password required"} - no --password, and the
+//	    empty password does not open the file; never carries "file"
+//	{"error":"encrypted PDF: wrong password"} - the password given opens
+//	    neither as owner nor as user; `diff` adds "file"
+//	{"error":"encrypted PDF: unsupported security handler","detail":"<reason>"}
+//	    - a security handler or method pdfcpu does not support, such as the
+//	    public-key handler; `diff` adds "file"
+//
+// `validate --profile pdfa-1b` reports password required and an unsupported
+// handler as the encryption verdict (exit 1); a wrong password exits 2.
 //
 // On any exit path, of any command, an interactive session may also end stderr
 // with the update notice: a framed "Update available" box, or the same two

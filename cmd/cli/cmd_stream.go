@@ -34,6 +34,7 @@ var streamUsage = usageLine("dump stream")
 func runStreamDump(args []string) int {
 	fs := flag.NewFlagSet("dump stream", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	pageFlag := fs.Int("page", 0, "Page number (1-based)")
 	rawFlag := fs.Bool("raw", false, "Emit verbatim decoded bytes instead of JSON")
 	opsFlag := fs.Bool("ops", false, "Emit one JSON object per operator as NDJSON (mutually exclusive with --raw; --pretty ignored)")

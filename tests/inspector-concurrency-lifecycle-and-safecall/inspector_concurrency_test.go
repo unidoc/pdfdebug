@@ -312,12 +312,13 @@ func extractFunctionBodyTopLevel(t *testing.T, src, name string) string {
 	return tail[:end+1]
 }
 
-// pdfserviceWrappedMethods is the pinned list of 18 PDFService methods
+// pdfserviceWrappedMethods is the pinned list of 19 PDFService methods
 // that MUST begin with `defer recoverRuntimePanic("<Name>", &err)`. Methods
 // outside this list (OpenFileDialog, CloseDocument, GetPlainText,
 // GetPlainTextSize) MUST NOT be wrapped.
 var pdfserviceWrappedMethods = []string{
 	"OpenFile",
+	"OpenFileWithPassword",
 	"GetTreeRoot",
 	"GetChildren",
 	"GetObjectDetail",

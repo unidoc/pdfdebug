@@ -145,7 +145,9 @@ type eventEmitter interface {
 // and emits document:opened with the result. If extraWarning is non-empty,
 // it is appended to (or replaces) the per-document warning field in the
 // payload. A successful open is recorded in Open Recent when svc implements
-// recentRecorder. This lets callers piggyback advisory messages (e.g. "2
+// recentRecorder. A failed open emits document:error with the message; when
+// the file needs a password it also carries passwordRequired and filePath so
+// the frontend can ask for one, plus extraWarning as warning when set. This lets callers piggyback advisory messages (e.g. "2
 // unsupported files could not be opened") onto a document's open event so
 // the frontend handler dispatches SET_DOCUMENT_WARNING in the same tick as
 // the OPEN_DOCUMENT that would otherwise clear it -- guaranteeing the
@@ -184,9 +186,17 @@ func openFileAndEmitWithWarning(svc pdfOpener, emitter eventEmitter, path string
 		defer w.Done()
 		docInfo, err := s.OpenFile(p)
 		if err != nil {
-			a.Emit(eventDocumentError, map[string]any{
-				"message": err.Error(),
-			})
+			payload := map[string]any{"message": err.Error()}
+			// The frontend asks for the password and opens the file itself,
+			// recording it in Open Recent on success.
+			if errors.Is(err, pdfcore.ErrEncryptedPDF) {
+				payload["passwordRequired"] = true
+				payload["filePath"] = p
+				if ew != "" {
+					payload["warning"] = ew
+				}
+			}
+			a.Emit(eventDocumentError, payload)
 			return
 		}
 		root, err := s.GetTreeRoot(docInfo.TabID)

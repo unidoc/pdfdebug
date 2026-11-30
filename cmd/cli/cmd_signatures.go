@@ -30,6 +30,7 @@ func runSignaturesDump(args []string) int {
 
 	fs := flag.NewFlagSet("dump signatures", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	cmsFlag := fs.String("export-cms", "", "Write the signature's CMS bytes, as found, to FILE")

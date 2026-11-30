@@ -8,7 +8,7 @@ Back to the [CLI usage guide](../cli-usage.md).
 
 ### `dump tree`
 
-`pdfdebug dump tree [--json] [--pretty] [--depth N] [--page N] [--resolve [--resolve-depth N]] <file>`
+`pdfdebug dump tree [--json] [--pretty] [--depth N] [--page N] [--resolve [--resolve-depth N]] [--password[=VALUE]] <file>`
 
 Prints the object tree from the Catalog down, or from page N's dictionary with
 `--page`. `--depth` limits how many levels are walked.
@@ -22,7 +22,7 @@ the value in full.
 
 ### `dump object`
 
-`pdfdebug dump object [--json] [--pretty] [--resolve [--resolve-depth N]] --ref "N G R" <file>`
+`pdfdebug dump object [--json] [--pretty] [--resolve [--resolve-depth N]] --ref "N G R" [--password[=VALUE]] <file>`
 
 Prints one indirect object's type and properties. Text strings are decoded and
 printed without delimiters (`/Lang: en-US`), with the same 80-rune cap as
@@ -32,33 +32,33 @@ are summarized as `<binary, N bytes>`; the bytes are in `dump source` and the
 
 ### `dump objects`
 
-`pdfdebug dump objects [--json] [--pretty] <file>`
+`pdfdebug dump objects [--json] [--pretty] [--password[=VALUE]] <file>`
 
 Lists every object in the document with its type and whether it is free
 and reachable.
 
 ### `dump source`
 
-`pdfdebug dump source [--json] [--pretty] [--raw] --ref "N G R" <file>`
+`pdfdebug dump source [--json] [--pretty] [--raw] --ref "N G R" [--password[=VALUE]] <file>`
 
 Reserializes one object as PDF syntax. `--raw` writes the source bytes as they
 are, with no wrapping.
 
 ### `dump reverserefs`
 
-`pdfdebug dump reverserefs [--json] [--pretty] --ref "N G R" <file>`
+`pdfdebug dump reverserefs [--json] [--pretty] --ref "N G R" [--password[=VALUE]] <file>`
 
 Lists the objects that point at the given one.
 
 ### `dump xref`
 
-`pdfdebug dump xref [--json] [--pretty] <file>`
+`pdfdebug dump xref [--json] [--pretty] [--password[=VALUE]] <file>`
 
 Prints the cross-reference table.
 
 ### `dump structure`
 
-`pdfdebug dump structure [--json] [--pretty] <file>`
+`pdfdebug dump structure [--json] [--pretty] [--password[=VALUE]] <file>`
 
 Prints the tagged-PDF structure tree and, for each page, how its marked content
 lines up with the tree. It reports what is in the file; it does not judge it.

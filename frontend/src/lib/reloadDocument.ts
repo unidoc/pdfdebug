@@ -20,8 +20,12 @@ export function reloadFailureReason(message: string): string {
   switch (openErrorKind(message)) {
     case 'notFound':
       return 'file not found';
-    case 'encrypted':
-      return 'file is encrypted';
+    case 'passwordRequired':
+      return 'file needs a password';
+    case 'wrongPassword':
+      return 'wrong password';
+    case 'unsupportedEncryption':
+      return 'file uses an unsupported encryption method';
     case 'malformed':
       return 'file is damaged or not a valid PDF';
     default:
@@ -48,8 +52,9 @@ export function reloadedMessage(fileName: string): string {
  * succeeds. getTabs must return the live tab list: when the tab left it while
  * the parse ran, the new document is closed and nothing changes. A reload
  * that lands after the user switched tabs replaces the tab without taking
- * focus. A busy file shows the pill; any other failure sets the document error
- * and keeps the old tab untouched.
+ * focus. A file that needs a password asks for it again; a cancel keeps the
+ * old tab untouched with no error. A busy file shows the pill; any other
+ * failure sets the document error and keeps the old tab untouched.
  */
 export async function reloadTab(
   dispatch: Dispatch<AppAction>,
@@ -74,6 +79,8 @@ export async function reloadTab(
       dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message: `Could not reload ${tab.fileName}: ${reloadFailureReason(msg)}`, reload: true } });
       return;
     }
+    // A cancelled password prompt leaves the tab as it was.
+    if (result === null) return;
     if (!getTabs().some((t) => t.tabId === tabId)) {
       CloseDocument(result.tabId).catch(() => {});
       return;

@@ -47,7 +47,7 @@ func validatePdfcpu(doc *DocumentState) (*ValidationResult, error) {
 }
 
 // runPdfcpuCheck parses doc's file again through the read guard, with the
-// same parse Open uses, and runs pdfcpu's validator in relaxed mode on that
+// same parse Open uses and the credentials that opened it, and runs pdfcpu's validator in relaxed mode on that
 // parse. A checksum correction the parse needed comes first in the notices.
 // The file is checked against doc's fingerprint and closed once the parse
 // returns, so it is not held open while the validator runs; the result
@@ -81,12 +81,12 @@ func runPdfcpuCheck(doc *DocumentState) (pdfcpuRun, error) {
 	rs := &busySeeker{f: f}
 	panicErr := recoverAll(func() {
 		var err error
-		pctx, repairs, err = parseFile(ctx, rs, func() ([]byte, error) {
+		pctx, repairs, _, err = parseFile(ctx, rs, func() ([]byte, error) {
 			if _, err := rs.Seek(0, io.SeekStart); err != nil {
 				return nil, err
 			}
 			return io.ReadAll(rs)
-		})
+		}, []credentials{doc.credentials})
 		if err != nil {
 			pctx = nil
 			if ctx.Err() == nil {

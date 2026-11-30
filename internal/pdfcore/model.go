@@ -762,7 +762,20 @@ type DocumentInfo struct {
 	PageCount int    `json:"pageCount"`
 	FileSize  int64  `json:"fileSize"`
 	Error     string `json:"error"`
+	// AuthenticatedAs is how the open authenticated: AuthenticatedAsNone,
+	// AuthenticatedAsUser or AuthenticatedAsOwner.
+	AuthenticatedAs string `json:"authenticatedAs"`
 }
+
+// Values of DocumentInfo.AuthenticatedAs.
+const (
+	// AuthenticatedAsNone is an unencrypted file.
+	AuthenticatedAsNone = "none"
+	// AuthenticatedAsUser is an encrypted file opened with its user password.
+	AuthenticatedAsUser = "user"
+	// AuthenticatedAsOwner is an encrypted file opened with its owner password.
+	AuthenticatedAsOwner = "owner"
+)
 
 // StructureReport is the tagged-structure dump returned by
 // Inspector.GetStructure: the structure tree from /StructTreeRoot, and per

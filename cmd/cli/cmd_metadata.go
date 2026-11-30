@@ -17,6 +17,7 @@ var metadataUsage = usageLine("dump metadata")
 func runMetadataDump(args []string) int {
 	fs := flag.NewFlagSet("dump metadata", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	if err := fs.Parse(args); err != nil {
