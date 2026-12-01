@@ -21,6 +21,7 @@ var embeddedUsage = usageLine("dump embedded")
 func runEmbeddedDump(args []string) int {
 	fs := flag.NewFlagSet("dump embedded", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	refFlag := fs.String("ref", "", `Extract the /EmbeddedFile at this ref ("N G R" or obj:G:N form)`)
 	nameFlag := fs.String("name", "", "Extract the embedded file with this display name (errors on zero/multiple matches)")

@@ -53,6 +53,7 @@ var consumerBoundMethods = []string{
 	"GetChildren",
 	"GetObjectIndex",
 	"OpenFile",
+	"OpenFileWithPassword",
 	"GetTreeRoot",
 	"OpenFileDialog",
 	"GetPageIndex",

@@ -63,17 +63,23 @@ func TestSafeCallPropagatesRuntimeError(t *testing.T) {
 	t.Fatal("expected runtime.Error to propagate, safeCall returned normally")
 }
 
-func TestWrapPDFErrorPasswordBecomesEncrypted(t *testing.T) {
+func TestWrapPDFErrorPasswordTextStaysMalformed(t *testing.T) {
 	err := wrapPDFError(errors.New("pdfcpu: please provide the correct password"))
-	if !errors.Is(err, ErrEncryptedPDF) {
-		t.Fatalf("expected ErrEncryptedPDF, got %v", err)
+	if !errors.Is(err, ErrMalformedPDF) {
+		t.Fatalf("expected ErrMalformedPDF, got %v", err)
+	}
+	if errors.Is(err, ErrEncryptedPDF) {
+		t.Fatalf("a message mentioning a password must not classify as ErrEncryptedPDF: %v", err)
 	}
 }
 
-func TestWrapPDFErrorOwnerPasswordBecomesEncrypted(t *testing.T) {
+func TestWrapPDFErrorOwnerPasswordTextStaysMalformed(t *testing.T) {
 	err := wrapPDFError(errors.New("please provide owner password"))
-	if !errors.Is(err, ErrEncryptedPDF) {
-		t.Fatalf("expected ErrEncryptedPDF, got %v", err)
+	if !errors.Is(err, ErrMalformedPDF) {
+		t.Fatalf("expected ErrMalformedPDF, got %v", err)
+	}
+	if errors.Is(err, ErrEncryptedPDF) {
+		t.Fatalf("a message mentioning a password must not classify as ErrEncryptedPDF: %v", err)
 	}
 }
 

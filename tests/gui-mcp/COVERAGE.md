@@ -95,6 +95,7 @@ Native menu items cannot be clicked over MCP (native UI). Where the item only em
 | Feature | How it is reached | Result | Suite | Limitation |
 |---|---|---|---|---|
 | About dialog, close with Escape | event `about:open`, key Escape | works | - | - |
+| Password dialog: wrong password, then the right one opens the tab | queued path, click `open-file-button`, `typeInto` the `[role="dialog"] input[type="password"]`, click Open | works | `TestOpenEncryptedFileThroughThePasswordDialog` | - |
 | Update dialog: up to date, auto-check toggle, Close | event `update:check-requested`, click `update-close-button` | works | - | - |
 | Update dialog: release notes, download, progress, verify, keep, skip, release page | - | cannot be automated | - | the agent build is version `dev`, which skips the network check, so no newer release is ever offered |
 | Update badge | - | cannot be automated | - | same as above |

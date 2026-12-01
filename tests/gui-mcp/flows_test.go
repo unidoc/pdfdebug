@@ -167,3 +167,46 @@ func TestPdfcpuBannerDetailsNavigatesToTheFatalObject(t *testing.T) {
 		return err == nil && (id == "obj:0:12" || strings.HasSuffix(id, ">obj:0:12"))
 	})
 }
+
+func TestOpenEncryptedFileThroughThePasswordDialog(t *testing.T) {
+	a := launch(t)
+	a.waitFor("the empty state", func() bool { return a.visible(`[data-testid="open-file-button"]`) })
+
+	a.mustCall("call_bound_method", map[string]any{
+		"name": "unidoc-pdf-debugger/internal/pdfservice.PDFService.QueueDialogPaths",
+		"args": []any{[]string{fixture(t, "encryption/aes-256-r6-user-owner.pdf")}},
+	})
+	a.click(`[data-testid="open-file-button"]`)
+
+	const field = `[role="dialog"] input[type="password"]`
+	const openButton = `Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent.trim() === 'Open')`
+	a.waitFor("the password dialog", func() bool { return a.visible(field) })
+	var title string
+	a.mustJS(`const d = document.querySelector('[role="dialog"]'); return d ? d.textContent : '';`, &title)
+	if !strings.Contains(title, "aes-256-r6-user-owner.pdf") {
+		t.Fatalf("password dialog text = %q, want it to name aes-256-r6-user-owner.pdf", title)
+	}
+
+	a.typeInto(field, "nope")
+	a.clickFound("the dialog's Open button", openButton)
+	a.waitFor("the wrong-password message", func() bool {
+		var text string
+		err := a.js(`const d = document.querySelector('[role="dialog"]'); return d ? d.textContent : '';`, &text)
+		return err == nil && strings.Contains(text, "Wrong password")
+	})
+	if containsName(a.tabNames(), "aes-256-r6-user-owner.pdf") {
+		t.Fatal("a tab opened after a wrong password")
+	}
+
+	a.typeInto(field, "userpw")
+	a.clickFound("the dialog's Open button", openButton)
+	a.waitFor("a document tab for aes-256-r6-user-owner.pdf", func() bool {
+		return containsName(a.tabNames(), "aes-256-r6-user-owner.pdf")
+	})
+	a.waitFor("the password dialog to close", func() bool { return a.count(field) == 0 })
+	a.showStructurePanel()
+	a.waitFor("the object tree to render", func() bool {
+		n, err := a.tryCount(`[data-testid="tree-node"]`)
+		return err == nil && n > 0
+	})
+}

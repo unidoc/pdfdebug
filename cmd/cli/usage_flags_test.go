@@ -97,9 +97,14 @@ func acceptsFlag(t *testing.T, name, flagName string, files []string) bool {
 	t.Helper()
 	args := append([]string{"pdfdebug"}, strings.Fields(name)...)
 	args = append(args, requiredArgs[name]...)
-	args = append(args, flagName)
-	if v, ok := flagValues[flagName]; ok {
-		args = append(args, v)
+	switch v, ok := flagValues[flagName]; {
+	case flagName == "--password":
+		// A bare --password prompts, so the probe passes a value inline.
+		args = append(args, "--password=x")
+	case ok:
+		args = append(args, flagName, v)
+	default:
+		args = append(args, flagName)
 	}
 	args = append(args, files...)
 	stderr := captureStderr(t, func() { dispatch(args) })

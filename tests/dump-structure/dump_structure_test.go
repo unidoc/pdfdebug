@@ -171,8 +171,8 @@ func TestDumpStructurePlain_UntaggedFile(t *testing.T) {
 
 func TestDumpStructure_HelpListsCommand(t *testing.T) {
 	_, stderr, _ := runCLI(t, "--help")
-	if !hasLinePrefix(stderr, "dump structure [--json] [--pretty] <file>") {
-		t.Errorf("--help has no `dump structure [--json] [--pretty] <file>` line:\n%s", stderr)
+	if !hasLinePrefix(stderr, "dump structure [--json] [--pretty] [--password[=VALUE]] <file>") {
+		t.Errorf("--help has no `dump structure [--json] [--pretty] [--password[=VALUE]] <file>` line:\n%s", stderr)
 	}
 	if !strings.Contains(stderr, "pdfdebug dump structure file.pdf") {
 		t.Errorf("--help Examples has no `pdfdebug dump structure file.pdf` line:\n%s", stderr)

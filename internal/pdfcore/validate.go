@@ -496,7 +496,7 @@ func runRule(doc *DocumentState, r rule, rep *StructureReport, repErr error) (hi
 }
 
 // EncryptedResult builds the pdfa-1b ValidationResult for a file the Inspector
-// refused to open with ErrEncryptedPDF. The CLI calls it only under pdfa-1b,
+// refused to open with ErrEncryptedPDF or ErrUnsupportedEncryption. The CLI calls it only under pdfa-1b,
 // the one profile with a no-encryption rule, so the result always describes
 // that profile. The single problem and the single Rules entry come from the
 // pdfa-1b no-encryption registry rule, the one rule decided without opening the
@@ -615,8 +615,8 @@ func hasFontFile(fd pdfcpu_types.Dict) bool {
 
 // checkNoEncryption flags a document that carries an /Encrypt trailer entry
 // (PDF/A-1b 6.1.3 forbids encryption). This covers openable-but-encrypted files
-// (empty user password); a fully-unopenable ErrEncryptedPDF is reconciled by
-// the caller via EncryptedResult.
+// (empty user password); a fully-unopenable ErrEncryptedPDF or
+// ErrUnsupportedEncryption is reconciled by the caller via EncryptedResult.
 func checkNoEncryption(doc *DocumentState) ([]ruleHit, error) {
 	xrt := doc.PDFContext.XRefTable
 	if xrt == nil || xrt.Encrypt == nil {

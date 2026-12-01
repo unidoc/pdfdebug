@@ -101,6 +101,11 @@ export function EmptyState({ hasDocument, onOpenFile }: EmptyStateProps) {
           if (isBatch && cancelledRef.current) break;
           try {
             const result = await openPDFFile(paths[i]);
+            // A cancelled password prompt opens nothing and shows no error.
+            if (result === null) {
+              if (!isBatch) dispatch({ type: 'OPENING_END' });
+              continue;
+            }
             // EmptyState shows only while no tab is open; a path opened twice
             // in one batch is caught by the session record of opens.
             dispatchOpenedDocument(dispatch, [], {

@@ -4,7 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
+
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 )
 
 // Sentinel errors for PDF processing failures.
@@ -15,6 +16,13 @@ var (
 	ErrMalformedPDF = errors.New("malformed PDF")
 	// ErrEncryptedPDF indicates the PDF requires a password to open.
 	ErrEncryptedPDF = errors.New("encrypted PDF: password required")
+	// ErrWrongPassword indicates a supplied password, the empty one included,
+	// is neither the owner nor the user password of an encrypted PDF.
+	ErrWrongPassword = errors.New("encrypted PDF: wrong password")
+	// ErrUnsupportedEncryption indicates the PDF is encrypted with a security
+	// handler or encryption method pdfcpu does not support. The error text
+	// carries pdfcpu's reason.
+	ErrUnsupportedEncryption = errors.New("encrypted PDF: unsupported security handler")
 	// ErrUnsupportedPDF indicates the PDF uses a version or feature not handled.
 	ErrUnsupportedPDF = errors.New("unsupported PDF version or feature")
 	// ErrReverseRefIndexUnavailable indicates the reverse-reference index could
@@ -60,15 +68,13 @@ func safeCall(fn func() error) error {
 	return err
 }
 
-// wrapPDFError classifies a raw error into the appropriate sentinel category
-// (encrypted, malformed) so callers can match with errors.Is.
+// wrapPDFError classifies a raw parse error into the appropriate sentinel
+// category (unsupported encryption, malformed) so callers can match with
+// errors.Is. Password mismatches are classified by the open, which knows
+// whether a password was supplied.
 func wrapPDFError(err error) error {
-	msg := err.Error()
-	if strings.HasPrefix(msg, "pdf parsing panic:") {
-		return fmt.Errorf("%w: %v", ErrMalformedPDF, err)
-	}
-	if strings.Contains(msg, "password") {
-		return fmt.Errorf("%w: %v", ErrEncryptedPDF, err)
+	if errors.Is(err, pdfcpu.ErrUnsupportedEncryptionFeature) {
+		return fmt.Errorf("%w: %v", ErrUnsupportedEncryption, err)
 	}
 	return fmt.Errorf("%w: %v", ErrMalformedPDF, err)
 }

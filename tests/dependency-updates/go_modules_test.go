@@ -86,6 +86,7 @@ func TestDirectRequiresAreExactlyTheApprovedSet(t *testing.T) {
 		"golang.org/x/image",
 		"golang.org/x/mod",
 		"golang.org/x/sys",
+		"golang.org/x/term",
 	}
 	var got []string
 	for module, r := range goModRequires(t) {

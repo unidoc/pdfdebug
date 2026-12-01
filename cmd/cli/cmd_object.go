@@ -18,6 +18,7 @@ var objectUsage = usageLine("dump object")
 func runObjectDump(args []string) int {
 	fs := flag.NewFlagSet("dump object", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	refFlag := fs.String("ref", "", `Object reference in "N G R" format (e.g., "5 0 R")`)
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	resolveFlag := fs.Bool("resolve", false, "Follow indirect refs inline via ResolveRef (adds a 'resolved' field)")

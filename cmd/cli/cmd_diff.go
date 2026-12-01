@@ -27,6 +27,7 @@ var diffUsage = usageLine("diff")
 func runDiff(args []string) int {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	fullFlag := fs.Bool("full", false, "Include unchanged paths in the plain-text delta")
@@ -55,12 +56,19 @@ func execDiff(leftPath, rightPath string, jsonOut, pretty, full bool) (exitCode 
 		}
 	}()
 
+	// One --password is tried on both sides and prompted for once. A side it
+	// does not open is tried with the empty password, so an encrypted file
+	// can be diffed against one that opens without a password.
 	ins := pdfcore.NewInspector()
-	if _, err := ins.Open("left", leftPath); err != nil {
+	if _, code, err := openWithRunPassword(ins, "left", leftPath, true); code != 0 {
+		return code
+	} else if err != nil {
 		return handleOpenError(err, leftPath) // operational: exit 2
 	}
 	defer func() { _ = ins.Close("left") }()
-	if _, err := ins.Open("right", rightPath); err != nil {
+	if _, code, err := openWithRunPassword(ins, "right", rightPath, true); code != 0 {
+		return code
+	} else if err != nil {
 		return handleOpenError(err, rightPath) // operational: exit 2
 	}
 	defer func() { _ = ins.Close("right") }()

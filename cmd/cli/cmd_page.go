@@ -51,6 +51,7 @@ type pageFlags struct {
 func runPageDump(args []string) int {
 	fs := flag.NewFlagSet("dump page", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	infoFlag := fs.Int("info", 0, "Assemble the rendering picture for 1-based page N")
 	formsRecursiveFlag := fs.Bool("forms-recursive", false, "Walk nested Form XObject resources/content")
 	formsDepthFlag := fs.Int("forms-depth", defaultFormsDepth, "Form-content recursion depth (distinct from --depth and --resolve-depth)")

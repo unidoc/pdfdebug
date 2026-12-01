@@ -1,7 +1,8 @@
 # Scripting pdfdebug
 
 What a script or CI job needs: exit codes, a CI example, which output is a
-stable machine format, and the update notice with its opt-outs.
+stable machine format, passwords for encrypted files, and the update notice
+with its opt-outs.
 
 Back to the [CLI usage guide](../cli-usage.md).
 
@@ -37,12 +38,15 @@ The three command families use different contracts.
   `struct-elem-type` (a structure element without a usable `/S`). Under
   `pdfcpu` the error rule is `pdfcpu-validator` (pdfcpu rejects the file, or
   the check could not run);
-  `pdfcpu-notices` reports warnings. An encrypted file under `pdfa-1b` is
-  reported as one `no-encryption` error and also exits 1.
+  `pdfcpu-notices` reports warnings. Under `pdfa-1b` an encrypted file that
+  does not open, because it needs a password or uses an unsupported security
+  handler, is reported as one `no-encryption` error and also exits 1; a file
+  opened with `--password` runs the profile and fails the same rule.
 - 2 - operational or usage error: a missing file, an unknown profile, an
-  unknown flag, the wrong number of files, a flag after the file, or an
-  encrypted file under `pdfua-1-structural` or `pdfcpu`, or, under `pdfcpu`,
-  a file that changed on disk or was locked between the open and the check.
+  unknown flag, the wrong number of files, a flag after the file, a wrong
+  password under any profile, or an encrypted file that does not open under
+  `pdfua-1-structural` or `pdfcpu`, or, under `pdfcpu`, a file that changed on
+  disk or was locked between the open and the check.
 
 The other `pdfua-1-structural` rules report warnings, which exit 0: the
 catalog rules (`marked`, `struct-tree-root`, `lang`) and the marked-content
@@ -108,8 +112,20 @@ parse. A file that cannot be parsed exits 2 on every command with
 `{"error":"malformed PDF: file is corrupt or invalid","detail":"..."}`. The
 `"error"` text stays fixed and can be matched; `"detail"` is the parser's
 reason, text to show, and changes with the file and the pdfcpu version. `diff`
-also adds `"file"`, the path of the side that failed, as you gave it.
-Encrypted and missing files carry `"error"` only.
+also adds `"file"`, the path of the side that failed, as you gave it. A
+missing file carries `"error"` only.
+
+An encrypted file that does not open exits 2 with one of three objects, whose
+`"error"` texts are fixed:
+
+- `{"error":"encrypted PDF: password required"}` - no `--password` was given
+  and the empty password does not open the file. Never carries `"file"`.
+- `{"error":"encrypted PDF: wrong password"}` - the password given is neither
+  the owner nor the user password. `diff` adds `"file"`.
+- `{"error":"encrypted PDF: unsupported security handler","detail":"..."}` -
+  the file uses a security handler or encryption method pdfcpu does not
+  support, such as the public-key handler; `"detail"` is pdfcpu's reason.
+  `diff` adds `"file"`.
 
 Three outputs are separate machine formats rather than JSON: `dump stream
 --raw` (the decoded stream bytes), `dump stream --ops` (one JSON object per
@@ -120,6 +136,36 @@ and `--ops --json` are rejected with exit 1.
 `--json` object carries `"_stability":"experimental"` to say so. It is
 structural only; for anything it omits, use `dump stream` or `dump tree`/`dump
 object --resolve`.
+
+## Passwords
+
+Every command opens an encrypted file with the empty password when that is
+its owner or user password. Otherwise pass `--password`:
+
+- `--password=VALUE` passes the password, and `--password=` passes the empty
+  one, which then counts as a password given (a miss is a wrong password).
+  Both print one warning to stderr before the open, since a password on the
+  command line can be seen by other users:
+  `{"warning":"a password on the command line can be seen by other users; use --password with no value to be prompted"}`.
+- A bare `--password` writes `Enter PDF password: ` to the terminal and reads the
+  password there with echo off (`/dev/tty`; on Windows the prompt goes to
+  `CONOUT$` and the password is read from `CONIN$`), never
+  from stdin, so `pdfdebug dump xref --json --password file.pdf > out.json
+  2> err.json` works, stderr holds only JSON lines and piped stdin is left
+  alone. An empty line is
+  the empty password. Without a terminal, as in CI, the bare form is a usage
+  error (exit 1 for `dump`, 2 for `validate` and `diff`) that names the inline
+  form: `--password needs a terminal to prompt; pass the password as
+  --password=VALUE`. EOF at the prompt exits 2 with
+  `{"error":"password prompt: no password read"}`; Ctrl-C or SIGTERM restores the
+  terminal and exits 2 with `{"error":"password prompt: interrupted"}`.
+
+`--password` goes before the file like every flag; `dump xref file.pdf
+--password` is a usage error and the file is never taken as the password.
+`diff` takes one password, tries it on both files and prompts once; a file
+that is not encrypted ignores it, and a file it does not open is tried with
+the empty password before it is reported as a wrong password. The password is never written to stdout or
+stderr, and `--json` output has the same shape with or without it.
 
 ## Update notice
 

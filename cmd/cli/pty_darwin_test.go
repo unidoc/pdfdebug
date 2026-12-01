@@ -23,3 +23,6 @@ func unlockPTY(master *os.File) (string, error) {
 	}
 	return fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(st.Rdev))), nil
 }
+
+// getTermiosRequest is the ioctl request that reads a terminal's attributes.
+const getTermiosRequest = unix.TIOCGETA

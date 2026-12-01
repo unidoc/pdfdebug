@@ -19,9 +19,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	pdfcpu_api "github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/filter"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
@@ -139,6 +141,13 @@ type DocumentState struct {
 	// cancelling it needs no mutex and never touches plainTextMu.
 	closeCtx    context.Context
 	closeCancel context.CancelFunc
+
+	// role is how the open authenticated: AuthenticatedAsNone for an
+	// unencrypted file, else AuthenticatedAsUser or AuthenticatedAsOwner.
+	role string
+	// credentials are the passwords of the attempt that opened the file. The
+	// pdfcpu check parses with them. They are never logged or marshalled.
+	credentials credentials
 }
 
 // Inspector manages open PDF documents keyed by tab ID. All methods are
@@ -188,15 +197,112 @@ func decodeObjectStreamObjects(xrt *pdfcpu_model.XRefTable) (checksumFailed []in
 	return checksumFailed
 }
 
-// readPDF parses r with pdfcpu, without its validator, and decodes every
-// object-stream object. It uses pdfcpu's built-in configuration, so a
-// config.yml in the user's config directory changes nothing and none is
-// written. On success it also returns the object streams whose
-// objects failed on a broken Adler-32 checksum. Cancelling ctx stops the parse.
-func readPDF(ctx context.Context, r io.ReadSeeker) (pctx *pdfcpu_model.Context, checksumFailed []int, err error) {
+// pdfReadAttempts counts the pdfcpu reads readPDF starts.
+var pdfReadAttempts atomic.Int64
+
+// credentials is one password attempt: the owner and user passwords pdfcpu
+// is given, and the role an encrypted file opened with them authenticates as.
+type credentials struct {
+	ownerPW string
+	userPW  string
+	role    string
+}
+
+const (
+	// emptyOwnerPadded is the 32-byte password padding string, which is the
+	// empty password after padding. As an R2-R4 owner password pdfcpu hashes
+	// it as the empty password and does not replace it with the user password.
+	emptyOwnerPadded = "\x28\xbf\x4e\x5e\x4e\x75\x8a\x41\x64\x00\x4e\x56\xff\xfa\x01\x08" +
+		"\x2e\x2e\x00\xb6\xd0\x68\x3e\x80\x2f\x0c\xa9\xfe\x64\x53\x69\x7a"
+	// emptyOwnerSASLprep is a soft hyphen, which SASLprep maps to nothing, so
+	// as an R5/R6 owner password it is the empty password. pdfcpu skips an
+	// owner password that is empty before SASLprep.
+	emptyOwnerSASLprep = "\u00ad"
+	// noUserPassword is not valid UTF-8, so R5/R6 fail it in SASLprep. R2-R4
+	// compare any bytes, so it is long and arbitrary enough that no real user
+	// password equals it. An attempt with it succeeds on the owner password
+	// only.
+	noUserPassword = "\xff\xfepdfdebug: no user password\xfe\xff"
+)
+
+// passwordAttempts returns the credential attempts an open tries in order.
+// Owner attempts come first, since pdfcpu checks the owner password before
+// the user password within each attempt. With no password, or an empty one,
+// the empty password is tried as the owner password, in its R2-R4 and R5/R6
+// forms, then as the user password. Any other password is tried as the owner
+// password, then as the user password. A non-ASCII password that Latin-1
+// can encode is then tried the same way in Latin-1, the encoding R2-R4
+// writers use for it.
+func passwordAttempts(password string) []credentials {
+	if password == "" {
+		return []credentials{
+			{ownerPW: emptyOwnerPadded, userPW: noUserPassword, role: AuthenticatedAsOwner},
+			{ownerPW: emptyOwnerSASLprep, userPW: noUserPassword, role: AuthenticatedAsOwner},
+			{role: AuthenticatedAsUser},
+		}
+	}
+	attempts := []credentials{
+		{ownerPW: password, userPW: noUserPassword, role: AuthenticatedAsOwner},
+		{userPW: password, role: AuthenticatedAsUser},
+	}
+	if l, ok := latin1Password(password); ok {
+		attempts = append(attempts,
+			credentials{ownerPW: l, userPW: noUserPassword, role: AuthenticatedAsOwner},
+			credentials{userPW: l, role: AuthenticatedAsUser})
+	}
+	return attempts
+}
+
+// latin1Password returns password encoded as Latin-1 when it has a non-ASCII
+// character and every character is ASCII or in U+00A1-U+00FF, where Latin-1
+// and PDFDocEncoding agree. ok is false otherwise, invalid UTF-8 included.
+func latin1Password(password string) (l string, ok bool) {
+	b := make([]byte, 0, len(password))
+	for _, r := range password {
+		switch {
+		case r < 0x80:
+		case r >= 0xa1 && r <= 0xff:
+			ok = true
+		default:
+			return "", false
+		}
+		b = append(b, byte(r))
+	}
+	if !ok {
+		return "", false
+	}
+	return string(b), true
+}
+
+// isPasswordMismatch reports whether err is pdfcpu refusing the attempt's
+// passwords: a wrong password, or an R5/R6 password SASLprep rejects. pdfcpu
+// has no sentinel for the SASLprep case, so it is matched on the texts pdfcpu
+// ("pdfcpu: SASLprep:") and xdg-go/stringprep ("(rune: '\u") write. Any other
+// failure inside password validation is a damaged encryption dictionary.
+func isPasswordMismatch(err error) bool {
+	if errors.Is(err, pdfcpu.ErrWrongPassword) {
+		return true
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "validate owner password") && !strings.Contains(msg, "validate user password") {
+		return false
+	}
+	return strings.Contains(msg, "pdfcpu: SASLprep:") || strings.Contains(msg, "(rune: '\\u")
+}
+
+// readPDF parses r with pdfcpu, without its validator, with cred's passwords,
+// and decodes every object-stream object. It uses pdfcpu's built-in
+// configuration, so a config.yml in the user's config directory changes
+// nothing and none is written. On success it also returns the object streams
+// whose objects failed on a broken Adler-32 checksum. Cancelling ctx stops the
+// parse.
+func readPDF(ctx context.Context, r io.ReadSeeker, cred credentials) (pctx *pdfcpu_model.Context, checksumFailed []int, err error) {
+	pdfReadAttempts.Add(1)
 	err = safeCall(func() error {
+		conf := pdfcpu_model.NewStatelessConfiguration()
+		conf.OwnerPW, conf.UserPW = cred.ownerPW, cred.userPW
 		var e error
-		pctx, e = pdfcpu_api.ReadContext(ctx, r, pdfcpu_model.NewStatelessConfiguration())
+		pctx, e = pdfcpu_api.ReadContext(ctx, r, conf)
 		return e
 	})
 	if err != nil {
@@ -347,48 +453,81 @@ func fixZlibChecksum(b []byte, limit int64) (inflated int64, end int) {
 	return n, trailer + 4
 }
 
-// reparse parses data, a corrected in-memory copy of the file. The returned
-// context's reader is emptied, since it is not read after the parse, so the
-// copy can be freed.
-func reparse(ctx context.Context, data []byte) (*pdfcpu_model.Context, []int, error) {
-	pctx, checksumFailed, err := readPDF(ctx, bytes.NewReader(data))
+// tryCredentials parses r with each attempt in turn, rewinding r between
+// them, and stops at the first that parses or that fails on anything but a
+// password mismatch. It returns the index of the last attempt run.
+func tryCredentials(ctx context.Context, r io.ReadSeeker, attempts []credentials) (pctx *pdfcpu_model.Context, checksumFailed []int, i int, err error) {
+	for i = range attempts {
+		if i > 0 {
+			if _, err = r.Seek(0, io.SeekStart); err != nil {
+				return nil, nil, i, err
+			}
+		}
+		pctx, checksumFailed, err = readPDF(ctx, r, attempts[i])
+		if err == nil || !isPasswordMismatch(err) {
+			return pctx, checksumFailed, i, err
+		}
+	}
+	return nil, nil, i, err
+}
+
+// reparse parses data, a corrected in-memory copy of the file, trying the
+// attempts in turn as tryCredentials does. The returned context's reader is
+// emptied, since it is not read after the parse, so the copy can be freed.
+func reparse(ctx context.Context, data []byte, attempts []credentials) (*pdfcpu_model.Context, []int, int, error) {
+	pctx, checksumFailed, i, err := tryCredentials(ctx, bytes.NewReader(data), attempts)
 	if err == nil {
 		pctx.Read.RS = bytes.NewReader(nil)
 	}
-	return pctx, checksumFailed, err
+	return pctx, checksumFailed, i, err
 }
 
-// parseFile parses the PDF read from r without pdfcpu's validator. pdfcpu
-// refuses a zlib stream whose Adler-32 trailer is wrong although its data
-// inflates. A file that fails to parse is parsed again with the trailers of
-// its object streams and cross-reference streams corrected, found by their
-// /Type. A file that parses but has object-stream objects that fail on the
-// checksum is parsed again with the trailers of those object streams
-// corrected, found by their offsets in the parsed cross-reference table. Both
-// corrections apply to one in-memory copy of the file, taken from readAll, and
-// share one inflate budget. The error is the first parse's. A cancelled ctx
-// returns its error without reading the copy or repairing. Each correction
-// that let a reparse succeed is returned as a repaired parse notice; an object
-// stream whose objects still fail after the reparse gets none. Open and
-// the pdfcpu check both parse through here, so they see the same objects.
-func parseFile(ctx context.Context, r io.ReadSeeker, readAll func() ([]byte, error)) (*pdfcpu_model.Context, []pdfcpu_model.ValidationNotice, error) {
-	pctx, checksumFailed, err := readPDF(ctx, r)
+// parseFileReadAlls counts the calls parseFile makes to its readAll callback.
+var parseFileReadAlls atomic.Int64
+
+// parseFile parses the PDF read from r without pdfcpu's validator, trying the
+// credential attempts in order: a password mismatch moves on to the next
+// attempt, and the first attempt that parses or fails on anything else ends
+// the trial. pdfcpu refuses a zlib stream whose Adler-32 trailer is wrong
+// although its data inflates. A file that fails to parse on anything but a
+// password mismatch is parsed again with the trailers of its object streams
+// and cross-reference streams corrected, found by their /Type, continuing the
+// trial from the attempt that failed. A file that parses but has
+// object-stream objects that fail on the checksum is parsed again with the
+// trailers of those object streams corrected, found by their offsets in the
+// parsed cross-reference table, with the attempt that parsed. Both
+// corrections apply to one in-memory copy of the file, taken from readAll,
+// and share one inflate budget. A file refused on its password is never
+// copied or reparsed. The error is the first parse's, or the password
+// mismatch the repaired trial ended on. A cancelled ctx returns its error
+// without reading the copy or repairing. Each correction that let a reparse
+// succeed is returned as a repaired parse notice; an object stream whose
+// objects still fail after the reparse gets none. On success it returns the
+// attempt that parsed and clears the passwords on the returned context's
+// configuration. Open and the pdfcpu check both parse through here, so they
+// see the same objects.
+func parseFile(ctx context.Context, r io.ReadSeeker, readAll func() ([]byte, error), attempts []credentials) (*pdfcpu_model.Context, []pdfcpu_model.ValidationNotice, credentials, error) {
+	pctx, checksumFailed, i, err := tryCredentials(ctx, r, attempts)
 	if cerr := ctx.Err(); cerr != nil {
-		return nil, nil, cerr
+		return nil, nil, credentials{}, cerr
 	}
 	var repairs []pdfcpu_model.ValidationNotice
-	if err != nil || len(checksumFailed) > 0 {
+	if (err != nil && !isPasswordMismatch(err)) || len(checksumFailed) > 0 {
+		parseFileReadAlls.Add(1)
 		if data, e := readAll(); e == nil {
 			budget := filter.DefaultMaxDecodeBytes
 			if err != nil && fixTypedStreamChecksums(data, &budget) {
-				if c, cf, e := reparse(ctx, data); e == nil {
+				c, cf, j, e := reparse(ctx, data, attempts[i:])
+				if e == nil {
 					repairs = append(repairs, checksumRepair(0, fmt.Sprintf(
 						"pdfcpu refuses the file as written (%v); pdfdebug corrected broken Adler-32 checksums of object or cross-reference streams before pdfcpu read it", err)))
-					pctx, checksumFailed, err = c, cf, nil
+					pctx, checksumFailed, i, err = c, cf, i+j, nil
+				} else if isPasswordMismatch(e) {
+					err = e
 				}
 			}
 			if err == nil && len(checksumFailed) > 0 && fixChecksumsAt(data, objectStreamDataOffsets(pctx.XRefTable, checksumFailed), &budget) {
-				if c, stillFailed, e := reparse(ctx, data); e == nil {
+				if c, stillFailed, _, e := reparse(ctx, data, attempts[i:i+1]); e == nil {
 					for _, objNr := range checksumFailed {
 						// A stream the correction skipped still fails and is not reported.
 						if slices.Contains(stillFailed, objNr) {
@@ -402,7 +541,11 @@ func parseFile(ctx context.Context, r io.ReadSeeker, readAll func() ([]byte, err
 			}
 		}
 	}
-	return pctx, repairs, err
+	if err != nil {
+		return pctx, repairs, credentials{}, err
+	}
+	pctx.OwnerPW, pctx.UserPW = "", ""
+	return pctx, repairs, attempts[i], nil
 }
 
 // checksumRepair returns the repaired parse notice for a checksum correction,
@@ -418,8 +561,24 @@ func checksumRepair(objNr int, message string) pdfcpu_model.ValidationNotice {
 }
 
 // Open parses a PDF file and registers it under the given tab ID. Returns
-// document metadata including page count and file size.
+// document metadata including page count and file size. An encrypted file
+// opens when the empty password is its owner or user password; otherwise
+// the error matches ErrEncryptedPDF.
 func (ins *Inspector) Open(tabID, filePath string) (*DocumentInfo, error) {
+	return ins.open(tabID, filePath, "", false)
+}
+
+// OpenWithPassword opens a PDF file as Open does, trying password as the
+// owner password and then as the user password. When password matches
+// neither, the error matches ErrWrongPassword. An unencrypted file ignores
+// the password.
+func (ins *Inspector) OpenWithPassword(tabID, filePath, password string) (*DocumentInfo, error) {
+	return ins.open(tabID, filePath, password, true)
+}
+
+// open runs Open and OpenWithPassword; supplied tells whether password was
+// given, the empty password included.
+func (ins *Inspector) open(tabID, filePath, password string, supplied bool) (*DocumentInfo, error) {
 	if tabID == "" {
 		return nil, fmt.Errorf("%w: empty tab ID", ErrDocumentNotFound)
 	}
@@ -447,9 +606,10 @@ func (ins *Inspector) Open(tabID, filePath string) (*DocumentInfo, error) {
 	// the file as written. ReadContext reads every object into memory, object
 	// streams included, so the handle is not used after it returns.
 	var ctx *pdfcpu_model.Context
+	var cred credentials
 	f, err := os.Open(filePath)
 	if err == nil {
-		ctx, _, err = parseFile(context.Background(), f, func() ([]byte, error) { return os.ReadFile(filePath) })
+		ctx, _, cred, err = parseFile(context.Background(), f, func() ([]byte, error) { return os.ReadFile(filePath) }, passwordAttempts(password))
 		_ = f.Close()
 	}
 	if err != nil {
@@ -465,9 +625,21 @@ func (ins *Inspector) Open(tabID, filePath string) (*DocumentInfo, error) {
 		if errors.Is(err, fs.ErrPermission) {
 			return nil, err
 		}
+		// The sentinel alone: pdfcpu's text adds nothing for a mismatch.
+		if isPasswordMismatch(err) {
+			if supplied {
+				return nil, ErrWrongPassword
+			}
+			return nil, ErrEncryptedPDF
+		}
 		return nil, wrapPDFError(err)
 	}
 	fileSize := fi.Size()
+	// An unencrypted file ignored the passwords, so none is kept.
+	role := cred.role
+	if ctx.Encrypt == nil {
+		role, cred = AuthenticatedAsNone, credentials{}
+	}
 
 	var warning string
 	pageCount := 0
@@ -507,6 +679,9 @@ func (ins *Inspector) Open(tabID, filePath string) (*DocumentInfo, error) {
 
 		closeCtx:    closeCtx,
 		closeCancel: closeCancel,
+
+		role:        role,
+		credentials: cred,
 	}
 
 	// The reverse-refs build is deferred to the first GetReverseRefs call via
@@ -534,6 +709,8 @@ func (ins *Inspector) Open(tabID, filePath string) (*DocumentInfo, error) {
 		PageCount: pageCount,
 		FileSize:  fileSize,
 		Error:     warning,
+
+		AuthenticatedAs: role,
 	}, nil
 }
 

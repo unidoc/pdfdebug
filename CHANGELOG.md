@@ -4,7 +4,16 @@ All notable changes to UniDoc PDF Debugger are recorded here. Format follows Kee
 
 ## [Unreleased]
 
+### Added
+
+- Encrypted PDFs open with the empty password when it is the owner or the user password, as for a file with only an owner password or with an empty owner password, in the app and the CLI. RC4 40- and 128-bit, AES-128 and AES-256 (R5 and R6) are supported
+- Every CLI command takes `--password[=VALUE]` for an encrypted file. `--password=VALUE` passes the password inline and prints a warning to stderr that other users can see it; a bare `--password` writes `Enter PDF password: ` to the terminal and reads the password there with echo off, never from stdin, so redirected output and stderr and piped input keep working. Without a terminal the bare form is a usage error that names `--password=VALUE`. `diff` takes one password for both files. The password never appears in any output
+- The app asks for the password in a password dialog when a file needs one, on every open: the Open button, File > Open, drag and drop, Open Recent, a file association, Reload from Disk, and Pick file and Compare in the Diff tab. A wrong password keeps the dialog open with "Wrong password" under the field; Cancel leaves everything as it was. The password is never saved; it stays in memory only while the document is open, and Reload and Compare ask again
+
 ### Changed
+
+- A wrong password and an unsupported security handler are now their own errors, `{"error":"encrypted PDF: wrong password"}` and `{"error":"encrypted PDF: unsupported security handler","detail":"..."}` (exit 2), next to `{"error":"encrypted PDF: password required"}`, which is unchanged. `diff` names the failing file in `"file"` for both. An unsupported security handler, such as the public-key handler, used to be reported as a malformed PDF, and a malformed file whose parser message mentions a password is no longer reported as encrypted
+- `validate` under `pdfa-1b` reports a file with an unsupported security handler as encrypted, one `no-encryption` error with exit 1, instead of exit 2. A wrong password exits 2 under every profile
 
 - When the CLI cannot parse a file, its JSON error keeps `"error":"malformed PDF: file is corrupt or invalid"` and adds the parser's reason in `"detail"`, so a refused file can be diagnosed without another tool. `diff` also names the file that failed in `"file"`
 

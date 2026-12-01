@@ -21,7 +21,7 @@ import (
 )
 
 // bytesUsageLine is what parseDocViewFlags prints on a usage failure.
-const bytesUsageLine = "Usage: pdfdebug dump bytes [--json] [--pretty] <file>"
+const bytesUsageLine = "Usage: pdfdebug dump bytes [--json] [--pretty] [--password[=VALUE]] <file>"
 
 // ---------------------------------------------------------------------------
 // `dump bytes --json --pretty` indents the same object the compact form emits.

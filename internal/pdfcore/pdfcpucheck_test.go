@@ -221,11 +221,11 @@ func TestPdfcpuCheck_ChecksumCorrectionIsReportedAsANotice(t *testing.T) {
 func TestParseFile_ObjectStreamChecksumCorrectionNamesTheStream(t *testing.T) {
 	b, start := objectStreamFile(t)
 	b = breakObjectStreamTrailer(b, start)
-	_, failed, err := readPDF(context.Background(), bytes.NewReader(b))
+	_, failed, err := readPDF(context.Background(), bytes.NewReader(b), credentials{})
 	if err != nil || len(failed) != 1 {
 		t.Fatalf("fixture: readPDF = failed %v, err %v; want one broken object stream", failed, err)
 	}
-	_, repairs, err := parseFile(context.Background(), bytes.NewReader(b), func() ([]byte, error) { return b, nil })
+	_, repairs, _, err := parseFile(context.Background(), bytes.NewReader(b), func() ([]byte, error) { return b, nil }, passwordAttempts(""))
 	if err != nil {
 		t.Fatalf("parseFile: %v", err)
 	}
@@ -318,11 +318,11 @@ func twoBrokenObjectStreamsFile(t *testing.T) []byte {
 // while the plain /FlateDecode stream next to it does.
 func TestParseFile_ObjectStreamTheCorrectionSkippedGetsNoNotice(t *testing.T) {
 	b := twoBrokenObjectStreamsFile(t)
-	_, failed, err := readPDF(context.Background(), bytes.NewReader(b))
+	_, failed, err := readPDF(context.Background(), bytes.NewReader(b), credentials{})
 	if err != nil || !slices.Equal(failed, []int{10, 11}) {
 		t.Fatalf("fixture: readPDF = failed %v, err %v; want object streams 10 and 11 failing", failed, err)
 	}
-	pctx, repairs, err := parseFile(context.Background(), bytes.NewReader(b), func() ([]byte, error) { return bytes.Clone(b), nil })
+	pctx, repairs, _, err := parseFile(context.Background(), bytes.NewReader(b), func() ([]byte, error) { return bytes.Clone(b), nil }, passwordAttempts(""))
 	if err != nil {
 		t.Fatalf("parseFile: %v", err)
 	}
@@ -344,7 +344,7 @@ func TestParseFile_IntactFileHasNoRepairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, repairs, err := parseFile(context.Background(), bytes.NewReader(data), func() ([]byte, error) { return data, nil })
+	_, repairs, _, err := parseFile(context.Background(), bytes.NewReader(data), func() ([]byte, error) { return data, nil }, passwordAttempts(""))
 	if err != nil || len(repairs) != 0 {
 		t.Errorf("parseFile(minimal.pdf) = repairs %+v, err %v; want none", repairs, err)
 	}
@@ -773,10 +773,10 @@ func TestParseFile_CancelledParseSkipsTheRepairRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	reads := 0
-	pctx, _, err := parseFile(ctx, bytes.NewReader(data), func() ([]byte, error) {
+	pctx, _, _, err := parseFile(ctx, bytes.NewReader(data), func() ([]byte, error) {
 		reads++
 		return data, nil
-	})
+	}, passwordAttempts(""))
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("parseFile with a cancelled ctx: err = %v, want context.Canceled", err)
 	}

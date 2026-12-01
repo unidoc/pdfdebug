@@ -145,6 +145,7 @@ synopsis on its reference page shows which of them it takes.
 - `--field NAME` - for `dump signatures`, pick the signature field to export.
 - `--profile` - for `validate`, select the profile: `pdfa-1b` (default), `pdfua-1-structural`, or `--profile pdfcpu` for pdfcpu's own relaxed validator on a separate parse (its notice list is partial; see [`validate`](cli/validate-and-diff.md#validate)).
 - `--full` - for `diff`, include unchanged nodes in the output.
+- `--password[=VALUE]` - every command: the password of an encrypted file. `--password=VALUE` passes it inline (with a warning on stderr); a bare `--password` prompts on the terminal with echo off and never reads stdin. Without it, the empty password is tried. See [Passwords](cli/scripting.md#passwords).
 - `--help` / `-h` - show usage. Every command also accepts `--help`.
 - `--version` / `-v` - show version information.
 

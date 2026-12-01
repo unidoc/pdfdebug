@@ -29,6 +29,7 @@ var validateUsage = usageLine("validate")
 func runValidate(args []string) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	addPasswordFlag(fs, args)
 	profileFlag := fs.String("profile", pdfcore.ProfilePDFA1B, "Rule profile: pdfa-1b (default), pdfua-1-structural or pdfcpu")
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
@@ -62,9 +63,10 @@ func runValidate(args []string) int {
 }
 
 // execValidate opens the PDF, runs the profile's rule set, and renders the
-// result. The ErrEncryptedPDF open failure is reconciled into a single
-// error-severity encryption problem (exit 1), not a bare operational
-// error. Other open failures and view failures are operational (exit 2).
+// result. Under pdfa-1b the ErrEncryptedPDF and ErrUnsupportedEncryption open
+// failures are reconciled into a single error-severity encryption problem
+// (exit 1), not a bare operational error. Other open failures and view
+// failures are operational (exit 2).
 func execValidate(filePath, profile string, jsonOut, pretty bool) (exitCode int) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -74,13 +76,19 @@ func execValidate(filePath, profile string, jsonOut, pretty bool) (exitCode int)
 	}()
 
 	ins := pdfcore.NewInspector()
-	if _, err := ins.Open("cli", filePath); err != nil {
-		if errors.Is(err, pdfcore.ErrEncryptedPDF) && profile == pdfcore.ProfilePDFA1B {
-			// Reconciliation: no-encryption is a PDF/A-1b rule, and encrypted
-			// docs never reach Validate as an open tab, so surface encryption as
-			// an error problem here (exit 1). Only under the PDF/A profile - a
-			// PDF/UA-structural run has no encryption rule and must never gate on
-			// one, so an unopenable encrypted file there is operational (exit 2).
+	_, code, err := openWithRunPassword(ins, "cli", filePath, false)
+	if code != 0 {
+		return code
+	}
+	if err != nil {
+		if (errors.Is(err, pdfcore.ErrEncryptedPDF) || errors.Is(err, pdfcore.ErrUnsupportedEncryption)) && profile == pdfcore.ProfilePDFA1B {
+			// Reconciliation: no-encryption is a PDF/A-1b rule, and an encrypted
+			// file that cannot be opened never reaches Validate as an open tab,
+			// so surface encryption as an error problem here (exit 1). Only
+			// under the PDF/A profile - a PDF/UA-structural run has no
+			// encryption rule and must never gate on one, so an unopenable
+			// encrypted file there is operational (exit 2). A wrong password is
+			// operational under every profile: the run did not happen.
 			return renderValidate(pdfcore.EncryptedResult(), jsonOut, pretty)
 		}
 		return handleOpenError(err, "") // operational: exit 2

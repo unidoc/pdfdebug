@@ -417,7 +417,8 @@ describe('reload outcome', () => {
   test.each([
     ['document not found: stat /docs/a.pdf: no such file or directory', 'file not found'],
     ['malformed PDF: xref table not found', 'file is damaged or not a valid PDF'],
-    ['encrypted PDF: password required', 'file is encrypted'],
+    ['encrypted PDF: wrong password', 'wrong password'],
+    ['encrypted PDF: unsupported security handler', 'file uses an unsupported encryption method'],
     ['something else went wrong', 'unexpected error'],
   ])('failure "%s" shows "Could not reload a.pdf: %s" and keeps the old tab and its marker', async (raw, reason) => {
     const t = ids();

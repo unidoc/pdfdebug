@@ -7,7 +7,7 @@ Back to the [CLI usage guide](../cli-usage.md).
 
 ### `validate`
 
-`pdfdebug validate [--profile pdfa-1b|pdfua-1-structural|pdfcpu] [--json] [--pretty] <file>`
+`pdfdebug validate [--profile pdfa-1b|pdfua-1-structural|pdfcpu] [--json] [--pretty] [--password[=VALUE]] <file>`
 
 `validate` runs structural checks only, not full conformance; for an
 authoritative verdict use veraPDF. Its structural profiles are `pdfa-1b`
@@ -30,6 +30,17 @@ not a PDF/UA-1 conformance check. The rule list changes as rules are added;
 array of `validate --json` names the rules a run checked. Exit codes are under
 [Exit codes](scripting.md#exit-codes).
 
+An encrypted file opens with the empty password when that works, or with
+`--password` (see [Passwords](scripting.md#passwords)). Under `pdfa-1b` a file
+that needs a password and gets none, or that uses an unsupported security
+handler, is reported as the one `no-encryption` error and exits 1; an
+unsupported security handler used to exit 2 as a malformed PDF. A file opened
+with `--password` runs every `pdfa-1b` rule and fails `no-encryption` as well.
+A wrong password exits 2 under every profile with
+`{"error":"encrypted PDF: wrong password"}`, since the run did not happen.
+Under `pdfua-1-structural` and `pdfcpu`, password required and unsupported
+security handler exit 2 with their error objects.
+
 `--profile pdfcpu` runs pdfcpu's own validator, in relaxed mode, on a
 separate parse of the file: the same parse code the open uses, into its own
 copy, so the displayed document is not changed by it. It has two rules. `pdfcpu-validator` is an
@@ -49,7 +60,8 @@ XObject that has a `/BBox` and no `/Subtype`. The profile exits 1 when pdfcpu
 rejects the file, and also when pdfcpu panicked or its separate parse failed
 after the open succeeded, which leaves both rules not evaluated with one info
 problem each; it exits 0 with notices only. A file that does not open
-(encrypted or unparseable) exits 2, as under `pdfua-1-structural`, and so
+(encrypted without the right `--password`, or unparseable) exits 2, as under
+`pdfua-1-structural`, and so
 does a file that changed on disk or was locked by another app between the
 open and the check. The desktop app runs the same check in
 the background after a file opens and shows a banner when pdfcpu rejected the
@@ -58,10 +70,14 @@ profile.
 
 ### `diff`
 
-`pdfdebug diff [--json] [--pretty] [--full] <left.pdf> <right.pdf>`
+`pdfdebug diff [--json] [--pretty] [--full] [--password[=VALUE]] <left.pdf> <right.pdf>`
 
 Compares the object models of two PDFs, not their bytes or pixels, aligned by
-structural path rather than object number. Plain output opens with a summary
+structural path rather than object number. One `--password` is tried on both
+files, and a bare `--password` prompts once; a file that is not encrypted
+ignores it, and a file the password does not open is tried with the empty
+password. A side that neither opens is named in the error's
+`"file"` for a wrong password or an unsupported security handler. Plain output opens with a summary
 line and lists changed nodes; `--full` adds the unchanged ones. `--json` gives
 the tree of nodes and the summary. It exits 1 when the files differ; see
 [Exit codes](scripting.md#exit-codes).

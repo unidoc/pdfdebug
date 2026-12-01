@@ -7,7 +7,7 @@ Back to the [CLI usage guide](../cli-usage.md).
 
 ### `dump images`
 
-`pdfdebug dump images [--json] [--pretty] <file>`
+`pdfdebug dump images [--json] [--pretty] [--password[=VALUE]] <file>`
 
 Prints one row per image XObject object, however many pages use it: its
 reference, `WxH`, BitsPerComponent, colour space, filters, a FLAGS column
@@ -34,7 +34,7 @@ shows in ERROR as `warning: ...`, after the image's error when it has one.
 
 ### `dump image`
 
-`pdfdebug dump image [--json] [--pretty] [--metadata] --ref "N G R" <file>`
+`pdfdebug dump image [--json] [--pretty] [--metadata] --ref "N G R" [--password[=VALUE]] <file>`
 
 Prints an image XObject's dictionary fields, its stored and decoded sizes, and
 how its samples are interpreted. `--json` includes the full-resolution image
@@ -62,7 +62,7 @@ fields still follow it.
 
 ### `dump font`
 
-`pdfdebug dump font [--json] [--pretty] [--glyphs] --ref "N G R" <file>`
+`pdfdebug dump font [--json] [--pretty] [--glyphs] --ref "N G R" [--password[=VALUE]] <file>`
 
 Shows a font's encoding, CMap and glyph mapping with health signals for missing
 or broken mappings. `--glyphs` prints the full per-code mapping table.

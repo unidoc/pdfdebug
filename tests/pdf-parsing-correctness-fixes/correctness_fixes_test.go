@@ -494,21 +494,22 @@ func TestDocumentStateHasFileSize(t *testing.T) {
 	}
 }
 
-// TestOpenPopulatesFileSize asserts Inspector.Open sets FileSize inside the
-// `doc := &DocumentState{...}` literal, not only inside the DocumentInfo
-// literal. The value is already captured as `fileSize := fi.Size()`.
+// TestOpenPopulatesFileSize asserts Inspector.open, the body of Open and
+// OpenWithPassword, sets FileSize inside the `doc := &DocumentState{...}`
+// literal, not only inside the DocumentInfo literal. The value is already
+// captured as `fileSize := fi.Size()`.
 func TestOpenPopulatesFileSize(t *testing.T) {
 	src := readSource(t, "internal/pdfcore/inspector.go")
-	body := extractFunctionBody(t, src, "Open")
+	body := extractFunctionBody(t, src, "open")
 	if body == "" {
-		t.Fatalf("could not locate Inspector.Open in inspector.go")
+		t.Fatalf("could not locate Inspector.open in inspector.go")
 	}
 	// Anchor on the DocumentState struct literal specifically. Walk from
 	// `doc := &DocumentState{` to the matching closing `}` (brace count of 1
 	// is enough since the literal has no nested braces in the baseline).
 	openStart := strings.Index(body, "doc := &DocumentState{")
 	if openStart == -1 {
-		t.Fatalf("could not locate `doc:= &DocumentState{` in Inspector.Open body")
+		t.Fatalf("could not locate `doc:= &DocumentState{` in Inspector.open body")
 	}
 	// Find the matching closing brace.
 	depth := 0
