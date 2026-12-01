@@ -344,6 +344,7 @@ describe('Go-side batch with a file that needs a password', () => {
       passwordRequired: true,
       filePath: t.lockedPath,
       warning: advisory,
+      inBatch: true,
     });
     await act(async () => {});
     expect(screen.queryByTestId('password-dialog')).not.toBeInTheDocument();
@@ -362,7 +363,7 @@ describe('Go-side batch with a file that needs a password', () => {
     render(<App />);
 
     emitEvent('document:batch-start', { total: 2 });
-    emitEvent('document:error', { message: 'encrypted PDF: password required', passwordRequired: true, filePath: t.lockedPath });
+    emitEvent('document:error', { message: 'encrypted PDF: password required', passwordRequired: true, filePath: t.lockedPath, inBatch: true });
     fireEvent.click(await screen.findByTestId('batch-open-cancel'));
     emitEvent('document:batch-complete');
     await act(async () => {});
@@ -370,6 +371,60 @@ describe('Go-side batch with a file that needs a password', () => {
     expect(screen.queryByTestId('password-dialog')).not.toBeInTheDocument();
     expect(bindings.OpenFileWithPassword).not.toHaveBeenCalled();
     expect(tabIds()).toEqual([]);
+  });
+
+  test('a single open that needs a password during a batch asks at once and survives a batch cancel', async () => {
+    const t = ids();
+    render(<App />);
+
+    emitEvent('document:batch-start', { total: 3 });
+    emitEvent('document:error', { message: 'encrypted PDF: password required', passwordRequired: true, filePath: t.lockedPath });
+    const dialog = await passwordDialog('locked.pdf');
+    fireEvent.click(await screen.findByTestId('batch-open-cancel'));
+    emitEvent('document:batch-complete');
+    await act(async () => {});
+
+    expect(dialog).toBeInTheDocument();
+  });
+
+  test('the batch advisory stays when the password dialog is cancelled', async () => {
+    const t = ids();
+    const advisory = '2 unsupported files could not be opened';
+    render(<App />);
+
+    emitEvent('document:batch-start', { total: 2 });
+    emitEvent('document:error', {
+      message: 'encrypted PDF: password required',
+      passwordRequired: true,
+      filePath: t.lockedPath,
+      warning: advisory,
+      inBatch: true,
+    });
+    emitEvent('document:batch-complete');
+    cancel(await passwordDialog('locked.pdf'));
+
+    await waitFor(() => expect(JSON.stringify(probe.state?.documentWarning)).toContain(advisory));
+    expect(tabIds()).toEqual([]);
+  });
+
+  test('the batch advisory stays when the open fails', async () => {
+    const t = ids();
+    const advisory = '2 unsupported files could not be opened';
+    bindings.OpenFileWithPassword.mockRejectedValue(backendError('malformed PDF: bad xref'));
+    render(<App />);
+
+    emitEvent('document:batch-start', { total: 2 });
+    emitEvent('document:error', {
+      message: 'encrypted PDF: password required',
+      passwordRequired: true,
+      filePath: t.lockedPath,
+      warning: advisory,
+      inBatch: true,
+    });
+    emitEvent('document:batch-complete');
+    typeAndOpen(await passwordDialog('locked.pdf'), SECRET);
+
+    await waitFor(() => expect(screen.getByTestId('error-banner')).toHaveTextContent(advisory));
   });
 });
 

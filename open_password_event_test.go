@@ -120,3 +120,24 @@ func TestGoSideOpen_OtherErrorsCarryTheMessageOnly(t *testing.T) {
 		})
 	}
 }
+
+// Inside a multi-file batch a password-required error carries inBatch, so
+// the frontend holds its prompt until the batch completes.
+// Other errors and other events pass through unchanged.
+func TestBatchEmitter_MarksOnlyPasswordRequiredErrors(t *testing.T) {
+	inner := &payloadEmitter{}
+	b := batchEmitter{inner}
+	b.Emit(eventDocumentError, map[string]any{"message": "locked", "passwordRequired": true})
+	b.Emit(eventDocumentError, map[string]any{"message": "bad xref"})
+	b.Emit(eventDocumentOpened, map[string]any{"tabId": "t1"})
+
+	if got := inner.payloads[0]["inBatch"]; got != true {
+		t.Errorf("password-required error inBatch = %v, want true", got)
+	}
+	if _, ok := inner.payloads[1]["inBatch"]; ok {
+		t.Errorf("other error carries inBatch: %v", inner.payloads[1])
+	}
+	if _, ok := inner.payloads[2]["inBatch"]; ok {
+		t.Errorf("document:opened carries inBatch: %v", inner.payloads[2])
+	}
+}

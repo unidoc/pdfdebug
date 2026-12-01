@@ -190,6 +190,7 @@ function AppContent() {
         const result = await openPDFFileWithPassword(path)
         if (result === null) {
           dispatch({ type: 'OPENING_END' })
+          if (extraWarning) dispatch({ type: 'SET_DOCUMENT_WARNING', payload: { message: extraWarning } })
           return
         }
         dispatchOpenedDocument(dispatch, tabsRef.current, {
@@ -207,14 +208,15 @@ function AppContent() {
         await recordRecentFile(path)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message: mapErrorMessage(msg) } })
+        const message = [mapErrorMessage(msg), extraWarning].filter(Boolean).join(' ')
+        dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message } })
       }
     }
 
-    // While a Go-side batch runs, files that need a password wait for its
-    // document:batch-complete, so documents opened through the dialog are
-    // single opens and leave the batch counts alone. A cancelled batch drops
-    // them.
+    // While a Go-side batch runs, its files that need a password (inBatch)
+    // wait for document:batch-complete, so documents opened through the
+    // dialog are single opens and leave the batch counts alone. A cancelled
+    // batch drops them. A single open that lands during a batch asks at once.
     let goBatchActive = false
     /** @type {{ path: string, warning: string | null }[]} */
     let passwordPaths = []
@@ -223,7 +225,7 @@ function AppContent() {
       const data = event?.data
       if (data && data.passwordRequired && typeof data.filePath === 'string' && data.filePath) {
         const warning = typeof data.warning === 'string' && data.warning ? data.warning : null
-        if (goBatchActive) passwordPaths.push({ path: data.filePath, warning })
+        if (goBatchActive && data.inBatch) passwordPaths.push({ path: data.filePath, warning })
         else void openAfterPasswordRequired(data.filePath, warning)
         return
       }
