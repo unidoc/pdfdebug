@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	passwordPromptText   = "Enter password: "
+	passwordPromptText   = "Enter PDF password: "
 	passwordWarningText  = "a password on the command line can be seen by other users; use --password with no value to be prompted"
 	passwordNoTerminal   = "--password needs a terminal to prompt; pass the password as --password=VALUE"
 	passwordNotReadError = "password prompt: no password read"

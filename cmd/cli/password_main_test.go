@@ -182,7 +182,7 @@ const (
 	wrongPasswordError    = "encrypted PDF: wrong password"
 	unsupportedError      = "encrypted PDF: unsupported security handler"
 	inlinePasswordWarning = "a password on the command line can be seen by other users; use --password with no value to be prompted"
-	passwordPrompt        = "Enter password: "
+	passwordPrompt        = "Enter PDF password: "
 	noTerminalUsage       = "--password needs a terminal to prompt; pass the password as --password=VALUE"
 )
 

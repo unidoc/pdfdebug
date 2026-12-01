@@ -147,7 +147,7 @@ its owner or user password. Otherwise pass `--password`:
   Both print one warning to stderr before the open, since a password on the
   command line can be seen by other users:
   `{"warning":"a password on the command line can be seen by other users; use --password with no value to be prompted"}`.
-- A bare `--password` writes `Enter password: ` to the terminal and reads the
+- A bare `--password` writes `Enter PDF password: ` to the terminal and reads the
   password there with echo off (`/dev/tty`, or `CONIN$` on Windows), never
   from stdin, so `pdfdebug dump xref --json --password file.pdf > out.json
   2> err.json` works, stderr holds only JSON lines and piped stdin is left
