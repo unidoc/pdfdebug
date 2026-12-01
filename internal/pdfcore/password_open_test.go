@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	pdfcpu_api "github.com/pdfcpu/pdfcpu/pkg/api"
 	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
@@ -614,6 +615,86 @@ func TestLatin1Password(t *testing.T) {
 		got, ok := latin1Password(tc.in)
 		if got != tc.want || ok != tc.ok {
 			t.Errorf("latin1Password(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// writeWithShortUE copies the R6 user-owner fixture with its /UE string one
+// byte short (the last hex pair blanked, so no offset moves) and returns the
+// copy's path.
+func writeWithShortUE(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(encryptionFixture(t, "aes-256-r6-user-owner.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := bytes.Index(data, []byte("/UE <"))
+	if start < 0 {
+		t.Fatal("fixture has no /UE hex string")
+	}
+	end := bytes.IndexByte(data[start:], '>')
+	if end < 0 {
+		t.Fatal("unterminated /UE hex string")
+	}
+	end += start
+	data[end-1], data[end-2] = ' ', ' '
+	p := filepath.Join(t.TempDir(), "short-ue.pdf")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// An /UE of the wrong length is malformed, with or without the right
+// password, never a password problem.
+func TestPasswordOpen_BrokenEncryptionDictionaryIsMalformed(t *testing.T) {
+	path := writeWithShortUE(t)
+	for _, in := range []pwInput{inputNone, inputUser} {
+		t.Run(in.label, func(t *testing.T) {
+			_, err := openWith(NewInspector(), "short-ue", path, in)
+			if !errors.Is(err, ErrMalformedPDF) {
+				t.Fatalf("error = %v, want ErrMalformedPDF", err)
+			}
+			for _, other := range []error{ErrEncryptedPDF, ErrWrongPassword} {
+				if errors.Is(err, other) {
+					t.Errorf("error %v also matches %v", err, other)
+				}
+			}
+		})
+	}
+}
+
+// A password SASLprep rejects (a control character) is a wrong password on
+// AES-256, not a malformed file.
+func TestPasswordOpen_PasswordSASLprepRejectsIsWrong(t *testing.T) {
+	for _, name := range []string{"aes-256-r5-user-owner.pdf", "aes-256-r6-user-owner.pdf"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewInspector().OpenWithPassword("prep", encryptionFixture(t, name), "bad\u0007pw")
+			if !errors.Is(err, ErrWrongPassword) {
+				t.Fatalf("error = %v, want ErrWrongPassword", err)
+			}
+		})
+	}
+}
+
+// Only a wrong password and a SASLprep refusal count as a mismatch; any other
+// failure pdfcpu wraps in its password validation is a damaged file. The
+// messages are the ones pdfcpu v0.16.4 and xdg-go/stringprep produce.
+func TestIsPasswordMismatch(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{pdfcpu.ErrWrongPassword, true},
+		{fmt.Errorf("validate user password: %w", errors.New("pdfcpu: SASLprep: invalid UTF-8")), true},
+		{fmt.Errorf("validate owner password: %w", errors.New("prohibited character (rune: '\\u0007')")), true},
+		{fmt.Errorf("validate user password: %w", errors.New("UE: invalid length")), false},
+		{fmt.Errorf("validate owner password: %w", errors.New("crypto/rc4: invalid key size 0")), false},
+		{errors.New("xref: corrupt"), false},
+	}
+	for _, c := range cases {
+		if got := isPasswordMismatch(c.err); got != c.want {
+			t.Errorf("isPasswordMismatch(%q) = %v, want %v", c.err, got, c.want)
 		}
 	}
 }

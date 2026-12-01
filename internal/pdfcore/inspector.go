@@ -275,14 +275,19 @@ func latin1Password(password string) (l string, ok bool) {
 }
 
 // isPasswordMismatch reports whether err is pdfcpu refusing the attempt's
-// passwords: a wrong password, or a failure inside its password validation
-// (an R5/R6 password SASLprep rejects).
+// passwords: a wrong password, or an R5/R6 password SASLprep rejects. pdfcpu
+// has no sentinel for the SASLprep case, so it is matched on the texts pdfcpu
+// ("pdfcpu: SASLprep:") and xdg-go/stringprep ("(rune: '\u") write. Any other
+// failure inside password validation is a damaged encryption dictionary.
 func isPasswordMismatch(err error) bool {
 	if errors.Is(err, pdfcpu.ErrWrongPassword) {
 		return true
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "validate owner password") || strings.Contains(msg, "validate user password")
+	if !strings.Contains(msg, "validate owner password") && !strings.Contains(msg, "validate user password") {
+		return false
+	}
+	return strings.Contains(msg, "pdfcpu: SASLprep:") || strings.Contains(msg, "(rune: '\\u")
 }
 
 // readPDF parses r with pdfcpu, without its validator, with cred's passwords,
