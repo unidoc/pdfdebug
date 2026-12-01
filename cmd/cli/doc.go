@@ -70,11 +70,11 @@
 // warning before the open:
 // {"warning":"a password on the command line can be seen by other users; use --password with no value to be prompted"}.
 // A bare --password writes "Enter PDF password: " to the terminal (/dev/tty, or
-// CONIN$ on Windows) and reads the password there with echo off, never from
-// stdin, so stderr carries only JSON lines; an empty line is the empty
-// password. With no terminal the
-// bare form is a usage error, the command's usage exit code, naming the
-// inline form: "--password needs a terminal to prompt; pass the password as
+// CONOUT$ on Windows) and reads the password from it (/dev/tty, or CONIN$)
+// with echo off, never from stdin, so stderr carries only JSON lines; an
+// empty line is the empty password. With no terminal, or when the prompt
+// cannot be written, the bare form is a usage error, the command's usage exit
+// code, naming the inline form: "--password needs a terminal to prompt; pass the password as
 // --password=VALUE" above the usage line. EOF at the prompt exits 2 with
 // {"error":"password prompt: no password read"} and an interrupt or SIGTERM with
 // {"error":"password prompt: interrupted"}, after the terminal is restored.

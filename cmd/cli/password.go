@@ -44,22 +44,32 @@ var openPasswordTerminal = openTerminalDevice
 // errPromptInterrupted reports an interrupt during the password read.
 var errPromptInterrupted = errors.New("interrupted")
 
-// deviceTerminal is the terminal device opened read-write.
+// deviceTerminal is the terminal device the password is read from, and the
+// device the prompt is written to (the same file on Unix, CONOUT$ on Windows).
 type deviceTerminal struct {
-	f *os.File
+	f   *os.File
+	out *os.File
 	// abandoned is set when an interrupt ended ReadPassword while its read
 	// was still blocked on the device.
 	abandoned bool
 }
 
 // openTerminalDevice opens the controlling terminal (/dev/tty, or CONIN$ on
-// Windows) read-write, never stdin.
+// Windows) read-write, never stdin, and on Windows CONOUT$ for the prompt.
 func openTerminalDevice() (passwordTerminal, error) {
 	f, err := os.OpenFile(terminalDevice, os.O_RDWR, 0)
 	if err != nil {
 		return nil, err
 	}
-	return &deviceTerminal{f: f}, nil
+	if terminalOutputDevice == terminalDevice {
+		return &deviceTerminal{f: f, out: f}, nil
+	}
+	out, err := os.OpenFile(terminalOutputDevice, os.O_WRONLY, 0)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &deviceTerminal{f: f, out: out}, nil
 }
 
 // IsTerminal reports whether the device is a terminal.
@@ -67,9 +77,9 @@ func (d *deviceTerminal) IsTerminal() bool {
 	return term.IsTerminal(int(d.f.Fd()))
 }
 
-// Write writes p to the device.
+// Write writes p to the prompt's output device.
 func (d *deviceTerminal) Write(p []byte) (int, error) {
-	return d.f.Write(p)
+	return d.out.Write(p)
 }
 
 // ReadPassword reads a line with echo off. An interrupt or SIGTERM during the
@@ -104,10 +114,13 @@ func (d *deviceTerminal) ReadPassword() ([]byte, error) {
 	}
 }
 
-// Close closes the device. After an interrupted read it leaves the device
-// open: the read is still blocked on it, a close would block until that read
-// returns on darwin, and the process exits right after.
+// Close closes the devices. After an interrupted read it leaves the input
+// device open: the read is still blocked on it, a close would block until that
+// read returns on darwin, and the process exits right after.
 func (d *deviceTerminal) Close() error {
+	if d.out != d.f {
+		_ = d.out.Close()
+	}
 	if d.abandoned {
 		return nil
 	}
@@ -232,7 +245,13 @@ func promptPassword(fs *flag.FlagSet) (string, int) {
 		fmt.Fprintln(os.Stderr, usageLine(fs.Name()))
 		return "", passwordUsageCode(fs)
 	}
-	_, _ = io.WriteString(tty, passwordPromptText)
+	// A prompt that cannot be shown must not leave the user at a silent read.
+	if _, err := io.WriteString(tty, passwordPromptText); err != nil {
+		_ = tty.Close()
+		fmt.Fprintln(os.Stderr, passwordNoTerminal)
+		fmt.Fprintln(os.Stderr, usageLine(fs.Name()))
+		return "", passwordUsageCode(fs)
+	}
 	b, err := tty.ReadPassword()
 	_, _ = io.WriteString(tty, "\n")
 	_ = tty.Close()

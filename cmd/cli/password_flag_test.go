@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -422,5 +423,26 @@ func TestPasswordFlag_DiffFallsBackToTheEmptyPassword(t *testing.T) {
 			_, stderr, code := runDispatch(t, tc.args...)
 			checkOpened(t, "diff", code, stderr)
 		})
+	}
+}
+
+// A prompt that cannot be written (as with a write to the Windows console
+// input buffer) is a usage error, not a silent read.
+func TestPasswordPrompt_UnwritablePromptIsAUsageError(t *testing.T) {
+	enc := encryptedCopy(t, "userpw", "ownerpw")
+	ft := &fakeTerminal{terminal: true, input: "userpw", writeErr: errors.New("the handle is invalid")}
+	installTerminal(t, ft)
+	_, stderr, code := runDispatch(t, "dump", "xref", "--json", "--password", enc)
+	if code != usageExitCode("dump xref") {
+		t.Errorf("exit %d, want the usage code %d", code, usageExitCode("dump xref"))
+	}
+	if !strings.Contains(stderr, noTerminalUsage) {
+		t.Errorf("stderr does not name the inline form:\n%s", stderr)
+	}
+	if _, reads := ft.counts(); reads != 0 {
+		t.Errorf("terminal reads = %d, want none", reads)
+	}
+	if ft.closes != 1 {
+		t.Errorf("terminal closed %d times, want once", ft.closes)
 	}
 }

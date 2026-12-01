@@ -37,6 +37,7 @@ type fakeTerminal struct {
 	terminal bool
 	input    string
 	readErr  error
+	writeErr error
 	opens    int
 	reads    int
 	closes   int
@@ -51,6 +52,9 @@ func (f *fakeTerminal) IsTerminal() bool {
 func (f *fakeTerminal) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
 	return f.written.Write(p)
 }
 
