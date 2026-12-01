@@ -115,8 +115,11 @@ func TestPasswordFlag_FormsOnEveryCommand(t *testing.T) {
 				installTerminal(t, ft)
 				_, stderr, code := runDispatch(t, passwordCommandArgs(name, []string{"--password"}, enc)...)
 				checkOpened(t, name, code, stderr)
-				if !strings.Contains(stderr, passwordPrompt) {
-					t.Errorf("stderr has no prompt %q:\n%s", passwordPrompt, stderr)
+				if got := ft.prompts(); got != passwordPrompt+"\n" {
+					t.Errorf("terminal got %q, want the prompt %q and a newline", got, passwordPrompt)
+				}
+				if strings.Contains(stderr, passwordPrompt) {
+					t.Errorf("prompt went to stderr:\n%s", stderr)
 				}
 				if opens, reads := ft.counts(); opens != 1 || reads != 1 {
 					t.Errorf("terminal opened %d and read %d times, want once each", opens, reads)
@@ -234,7 +237,8 @@ func stdinWithBytes(t *testing.T, data string) func() string {
 	}
 }
 
-// The bare form prompts on stderr and reads the terminal handle, never stdin.
+// The bare form prompts on the terminal and reads it, never stdin; stdout and
+// stderr get no prompt text.
 func TestPasswordPrompt_ReadsTheTerminalNotStdin(t *testing.T) {
 	enc := encryptedCopy(t, "userpw", "ownerpw")
 	left := stdinWithBytes(t, "userpw\n")
@@ -244,11 +248,11 @@ func TestPasswordPrompt_ReadsTheTerminalNotStdin(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, want 0\nstderr: %s", code, stderr)
 	}
-	if !strings.HasPrefix(stderr, passwordPrompt) {
-		t.Errorf("stderr = %q, want it to start with the prompt %q", stderr, passwordPrompt)
+	if got := ft.prompts(); got != passwordPrompt+"\n" {
+		t.Errorf("terminal got %q, want the prompt %q and a newline", got, passwordPrompt)
 	}
-	if strings.Contains(stdout, passwordPrompt) {
-		t.Errorf("prompt went to stdout")
+	if strings.Contains(stdout, passwordPrompt) || strings.Contains(stderr, passwordPrompt) {
+		t.Errorf("prompt went to stdout or stderr\nstdout: %s\nstderr: %s", stdout, stderr)
 	}
 	if _, reads := ft.counts(); reads != 1 {
 		t.Errorf("terminal reads = %d, want 1", reads)
@@ -272,7 +276,7 @@ func TestPasswordPrompt_DiffPromptsOnce(t *testing.T) {
 	if opens, reads := ft.counts(); opens != 1 || reads != 1 {
 		t.Errorf("terminal opened %d and read %d times, want once each", opens, reads)
 	}
-	if n := strings.Count(stderr, passwordPrompt); n != 1 {
+	if n := strings.Count(ft.prompts(), passwordPrompt); n != 1 {
 		t.Errorf("prompt printed %d times, want once", n)
 	}
 }
@@ -318,15 +322,15 @@ func TestPasswordPrompt_RunsAfterArgumentChecks(t *testing.T) {
 	enc := encryptedCopy(t, "userpw", "ownerpw")
 	ft := &fakeTerminal{terminal: true, input: "userpw"}
 	installTerminal(t, ft)
-	_, stderr, code := runDispatch(t, "validate", "--profile", "nope", "--password", enc)
+	_, _, code := runDispatch(t, "validate", "--profile", "nope", "--password", enc)
 	if code != 2 {
 		t.Errorf("exit %d, want 2", code)
 	}
 	if opens, _ := ft.counts(); opens != 0 {
 		t.Errorf("terminal opened %d times before the profile check failed", opens)
 	}
-	if strings.Contains(stderr, passwordPrompt) {
-		t.Errorf("prompt printed before the profile check:\n%s", stderr)
+	if ft.prompts() != "" {
+		t.Errorf("prompt printed before the profile check: %q", ft.prompts())
 	}
 }
 

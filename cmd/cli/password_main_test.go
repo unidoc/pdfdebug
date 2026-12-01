@@ -30,9 +30,10 @@ func TestMain(m *testing.M) {
 }
 
 // fakeTerminal is a passwordTerminal that answers ReadPassword with input and
-// records every call.
+// records every call and what was written to it.
 type fakeTerminal struct {
 	mu       sync.Mutex
+	written  strings.Builder
 	terminal bool
 	input    string
 	readErr  error
@@ -45,6 +46,19 @@ func (f *fakeTerminal) IsTerminal() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.terminal
+}
+
+func (f *fakeTerminal) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.written.Write(p)
+}
+
+// prompts returns what the prompt wrote to the terminal.
+func (f *fakeTerminal) prompts() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.written.String()
 }
 
 func (f *fakeTerminal) ReadPassword() ([]byte, error) {
@@ -172,12 +186,12 @@ const (
 	noTerminalUsage       = "--password needs a terminal to prompt; pass the password as --password=VALUE"
 )
 
-// stderrObjects decodes every JSON object line of stderr; other lines (the
-// prompt, usage text) are skipped.
+// stderrObjects decodes every JSON object line of stderr; other lines (usage
+// text) are skipped.
 func stderrObjects(stderr string) []map[string]string {
 	var out []map[string]string
 	for _, line := range strings.Split(stderr, "\n") {
-		line = strings.TrimSpace(strings.TrimPrefix(line, passwordPrompt))
+		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}

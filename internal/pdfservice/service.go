@@ -212,8 +212,9 @@ func (s *PDFService) OpenFile(path string) (*pdfcore.DocumentInfo, error) {
 
 // OpenFileWithPassword parses an encrypted PDF at path with password, tried
 // as the owner password and then as the user password, and assigns it a new
-// tab ID. It logs nothing of its own; the password is not kept by the
-// service.
+// tab ID. It logs nothing of its own. The service keeps no copy of the
+// password; the open document holds it in memory until its tab closes, so the
+// background validation check can parse the file again, and never saves it.
 func (s *PDFService) OpenFileWithPassword(path, password string) (*pdfcore.DocumentInfo, error) {
 	if s.openStarted != nil {
 		defer s.openStarted()()

@@ -75,8 +75,8 @@ const pipedStdin = "piped-stdin-bytes\n"
 
 // runOnPTY runs bin in a new session whose controlling terminal is a
 // pseudo-terminal, with stdin a pipe holding bytes and stdout and stderr as
-// pipes. Once the prompt is on stderr and the terminal's echo is off, it
-// types typed and a newline on the terminal.
+// pipes. Once the prompt is on the terminal and its echo is off, it types
+// typed and a newline on the terminal.
 func runOnPTY(t *testing.T, bin, typed string, args ...string) ptyRun {
 	t.Helper()
 	master, tty := openPTYPair(t)
@@ -99,9 +99,9 @@ func runOnPTY(t *testing.T, bin, typed string, args ...string) ptyRun {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	if !waitFor(10*time.Second, func() bool { return strings.Contains(stderr.String(), passwordPrompt) }) {
+	if !waitFor(10*time.Second, func() bool { return strings.Contains(terminal.String(), passwordPrompt) }) {
 		_ = cmd.Process.Kill()
-		t.Fatalf("no prompt on stderr within 10s (%v)\nstderr: %s", <-done, stderr.String())
+		t.Fatalf("no prompt on the terminal within 10s (%v)\nstderr: %s", <-done, stderr.String())
 	}
 	echoOff := waitFor(5*time.Second, func() bool {
 		tio, err := unix.IoctlGetTermios(int(tty.Fd()), getTermiosRequest)
@@ -135,8 +135,8 @@ func runOnPTY(t *testing.T, bin, typed string, args ...string) ptyRun {
 	return ptyRun{stdout.String(), stderr.String(), terminal.String(), code, string(left)}
 }
 
-// The bare form prompts on stderr, reads the controlling terminal with echo
-// off and never reads stdin.
+// The bare form prompts on the controlling terminal, reads it with echo off
+// and never reads stdin; stderr gets no prompt text.
 func TestPasswordTerminal_PromptOpensTheFileWithEchoOff(t *testing.T) {
 	bin := buildCLIBinary(t)
 	r6 := encryptionFixturePath(t, "aes-256-r6-user-owner.pdf")
@@ -144,8 +144,11 @@ func TestPasswordTerminal_PromptOpensTheFileWithEchoOff(t *testing.T) {
 	if run.code != 0 {
 		t.Fatalf("exit %d, want 0\nstderr: %s", run.code, run.stderr)
 	}
-	if !strings.HasPrefix(run.stderr, passwordPrompt) {
-		t.Errorf("stderr = %q, want the prompt first", run.stderr)
+	if !strings.HasPrefix(run.terminal, passwordPrompt) {
+		t.Errorf("terminal = %q, want the prompt first", run.terminal)
+	}
+	if strings.Contains(run.stderr, passwordPrompt) {
+		t.Errorf("prompt went to stderr: %q", run.stderr)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(run.stdout), "{") {
 		t.Errorf("stdout is not the xref JSON: %q", run.stdout)
@@ -238,7 +241,7 @@ func TestPasswordTerminal_SignalDuringPromptRestoresEcho(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			master, tty := openPTYPair(t)
-			var stderr syncBuffer
+			var stderr, terminal syncBuffer
 			cmd := exec.Command(bin, "dump", "xref", "--password", enc)
 			cmd.Env = append(os.Environ(), "PDFDEBUG_NO_UPDATE_CHECK=1")
 			cmd.Stdin = pipeHolding(t, pipedStdin)
@@ -246,7 +249,7 @@ func TestPasswordTerminal_SignalDuringPromptRestoresEcho(t *testing.T) {
 			cmd.Stderr = &stderr
 			cmd.ExtraFiles = []*os.File{tty}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 3}
-			go func() { _, _ = io.Copy(io.Discard, master) }()
+			go func() { _, _ = io.Copy(&terminal, master) }()
 			if err := cmd.Start(); err != nil {
 				t.Fatalf("start: %v", err)
 			}
@@ -257,7 +260,7 @@ func TestPasswordTerminal_SignalDuringPromptRestoresEcho(t *testing.T) {
 				tio, err := unix.IoctlGetTermios(int(tty.Fd()), getTermiosRequest)
 				return err == nil && tio.Lflag&unix.ECHO == 0
 			}
-			if !waitFor(10*time.Second, func() bool { return strings.Contains(stderr.String(), passwordPrompt) && echoOff() }) {
+			if !waitFor(10*time.Second, func() bool { return strings.Contains(terminal.String(), passwordPrompt) && echoOff() }) {
 				_ = cmd.Process.Kill()
 				t.Fatalf("no prompt with echo off within 10s (%v)\nstderr: %s", <-done, stderr.String())
 			}

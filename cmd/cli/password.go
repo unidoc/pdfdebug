@@ -23,10 +23,13 @@ const (
 	passwordInterrupted  = "password prompt: interrupted"
 )
 
-// passwordTerminal is the terminal the password prompt reads from.
+// passwordTerminal is the terminal the password prompt writes to and reads
+// from.
 type passwordTerminal interface {
 	// IsTerminal reports whether the handle is a terminal.
 	IsTerminal() bool
+	// Write writes the prompt text to the terminal.
+	Write(p []byte) (int, error)
 	// ReadPassword reads one line with echo off and returns it without the
 	// line ending.
 	ReadPassword() ([]byte, error)
@@ -62,6 +65,11 @@ func openTerminalDevice() (passwordTerminal, error) {
 // IsTerminal reports whether the device is a terminal.
 func (d *deviceTerminal) IsTerminal() bool {
 	return term.IsTerminal(int(d.f.Fd()))
+}
+
+// Write writes p to the device.
+func (d *deviceTerminal) Write(p []byte) (int, error) {
+	return d.f.Write(p)
 }
 
 // ReadPassword reads a line with echo off. An interrupt or SIGTERM during the
@@ -210,8 +218,8 @@ func (r *runPasswordState) resolve() (password string, supplied bool, code int) 
 	return r.password, r.supplied, r.code
 }
 
-// promptPassword reads the password from the terminal with echo off,
-// prompting on stderr. With no terminal it writes the usage error for the
+// promptPassword prompts on the terminal and reads the password from it with
+// echo off, so stderr carries only the JSON lines. With no terminal it writes the usage error for the
 // command fs parses and reads nothing.
 func promptPassword(fs *flag.FlagSet) (string, int) {
 	tty, err := openPasswordTerminal()
@@ -224,10 +232,10 @@ func promptPassword(fs *flag.FlagSet) (string, int) {
 		fmt.Fprintln(os.Stderr, usageLine(fs.Name()))
 		return "", passwordUsageCode(fs)
 	}
-	_, _ = io.WriteString(os.Stderr, passwordPromptText)
+	_, _ = io.WriteString(tty, passwordPromptText)
 	b, err := tty.ReadPassword()
+	_, _ = io.WriteString(tty, "\n")
 	_ = tty.Close()
-	_, _ = io.WriteString(os.Stderr, "\n")
 	switch {
 	case errors.Is(err, errPromptInterrupted):
 		writeJSONError(os.Stderr, passwordInterrupted)

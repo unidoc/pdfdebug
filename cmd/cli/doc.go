@@ -69,9 +69,10 @@
 // passes the password and --password= the empty one; both write one stderr
 // warning before the open:
 // {"warning":"a password on the command line can be seen by other users; use --password with no value to be prompted"}.
-// A bare --password prompts with "Enter password: " on stderr and reads the
-// password with echo off from the terminal (/dev/tty, or CONIN$ on Windows),
-// never from stdin; an empty line is the empty password. With no terminal the
+// A bare --password writes "Enter password: " to the terminal (/dev/tty, or
+// CONIN$ on Windows) and reads the password there with echo off, never from
+// stdin, so stderr carries only JSON lines; an empty line is the empty
+// password. With no terminal the
 // bare form is a usage error, the command's usage exit code, naming the
 // inline form: "--password needs a terminal to prompt; pass the password as
 // --password=VALUE" above the usage line. EOF at the prompt exits 2 with
