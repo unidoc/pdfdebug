@@ -1,12 +1,13 @@
 /**
- * @file Document Metadata view -- the catalog /Metadata XMP packet and the
- * trailer /Info dictionary fields. The XMP packet is rendered as
- * PLAIN TEXT only (never injected as HTML) in a read-only, scrollable, bounded
- * region; Info fields render as a key/value block.
+ * @file Document Metadata view -- the Encryption section, then the catalog
+ * /Metadata XMP packet and the trailer /Info dictionary fields. The XMP packet
+ * is rendered as PLAIN TEXT only (never injected as HTML) in a read-only,
+ * scrollable, bounded region; Info fields render as a key/value block.
  */
-import { useEffect, useState } from 'react';
-import { GetDocumentMetadata } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { GetDocumentMetadata, GetEncryptionSummary } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js';
 import { extractErrorMessage } from '../lib/extractErrorMessage';
+import { EncryptionSection, type EncryptionSummaryData } from './EncryptionSection';
 
 /** Document metadata payload, mirroring `pdfcore.DocumentMetadata`. */
 interface DocumentMetadataData {
@@ -15,11 +16,22 @@ interface DocumentMetadataData {
   warning?: string;
 }
 
+/** Result of the encryption summary call for one tab id. */
+interface EncryptionResult {
+  tabId: string;
+  summary: EncryptionSummaryData | null;
+  error: string | null;
+}
+
 /** Props for {@link DocumentMetadataView}. */
 export interface DocumentMetadataViewProps {
   /** Active document tab ID. Empty string renders the no-document empty state. */
   tabId: string;
-  /** True when the Metadata tab is active; the fetch is eager regardless. */
+  /**
+   * True when the Metadata tab is active. The metadata fetch is eager
+   * regardless; the encryption summary is fetched the first time the tab is
+   * active for a tab id.
+   */
   active: boolean;
 }
 
@@ -27,12 +39,15 @@ export interface DocumentMetadataViewProps {
 const INFO_ORDER = ['Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Producer', 'CreationDate', 'ModDate'];
 
 /**
- * Document-level metadata view. Eager-fetches on tabId change; data is cached in
+ * Document-level metadata view. Eager-fetches the metadata on tabId change and
+ * the encryption summary once per tabId while active; both are cached in
  * component state for the document lifetime (tabId change resets).
  */
-export function DocumentMetadataView({ tabId, active: _active }: DocumentMetadataViewProps) {
+export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProps) {
   const [data, setData] = useState<DocumentMetadataData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [encryption, setEncryption] = useState<EncryptionResult | null>(null);
+  const encryptionRequested = useRef('');
 
   useEffect(() => {
     setData(null);
@@ -55,6 +70,25 @@ export function DocumentMetadataView({ tabId, active: _active }: DocumentMetadat
     return () => { cancelled = true; };
   }, [tabId]);
 
+  // Not cancelled when the tab goes inactive, so a fetch in flight still
+  // lands. A response for a tab id other than the last one requested is
+  // dropped. A failed fetch is retried the next time the tab becomes active.
+  useEffect(() => {
+    if (!tabId || !active || encryptionRequested.current === tabId) return;
+    encryptionRequested.current = tabId;
+    const forTab = tabId;
+    GetEncryptionSummary(forTab)
+      .then((result: unknown) => {
+        if (encryptionRequested.current !== forTab) return;
+        setEncryption({ tabId: forTab, summary: (result as EncryptionSummaryData | null) ?? null, error: null });
+      })
+      .catch((err: unknown) => {
+        if (encryptionRequested.current !== forTab) return;
+        encryptionRequested.current = '';
+        setEncryption({ tabId: forTab, summary: null, error: extractErrorMessage(err) });
+      });
+  }, [tabId, active]);
+
   if (!tabId) {
     return (
       <div className="h-full flex items-center justify-center text-text-muted text-sm" data-testid="metadata-empty-nodoc">
@@ -62,11 +96,23 @@ export function DocumentMetadataView({ tabId, active: _active }: DocumentMetadat
       </div>
     );
   }
+  const section = encryption && encryption.tabId === tabId && (
+    <div className="shrink-0 px-3 pt-3">
+      <EncryptionSection summary={encryption.summary} error={encryption.error} />
+    </div>
+  );
+  const withSection = (body: ReactNode) => (
+    <div className="h-full overflow-auto flex flex-col">
+      {section}
+      {body}
+    </div>
+  );
+
   if (error) {
-    return <div className="p-3 text-error text-sm" data-testid="metadata-error">{error}</div>;
+    return withSection(<div className="p-3 text-error text-sm" data-testid="metadata-error">{error}</div>);
   }
   if (data === null) {
-    return <div className="h-full" data-testid="metadata-empty-initial" />;
+    return withSection(<div className="flex-1" data-testid="metadata-empty-initial" />);
   }
 
   const infoKeys = Object.keys(data.info);
@@ -79,15 +125,15 @@ export function DocumentMetadataView({ tabId, active: _active }: DocumentMetadat
   const hasXMP = data.xmp !== '';
 
   if (!hasInfo && !hasXMP && !data.warning) {
-    return (
-      <div className="h-full flex items-center justify-center text-text-muted text-sm" data-testid="metadata-empty">
+    return withSection(
+      <div className="flex-1 flex items-center justify-center text-text-muted text-sm" data-testid="metadata-empty">
         No document metadata
       </div>
     );
   }
 
-  return (
-    <div className="h-full overflow-auto p-3" data-testid="metadata-view">
+  return withSection(
+    <div className="flex-1 p-3" data-testid="metadata-view">
       {data.warning && (
         <div className="mb-3 text-error text-xs" data-testid="metadata-warning">{data.warning}</div>
       )}

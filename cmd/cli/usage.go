@@ -45,6 +45,8 @@ var commandSpecs = []commandSpec{
 		"List embedded/associated files; --ref/--name extracts one's raw bytes to stdout"},
 	{"dump metadata", `[--json] [--pretty] [--password[=VALUE]] <file>`,
 		"Dump the /Info dictionary fields and the XMP metadata packet"},
+	{"dump encryption", `[--json] [--pretty] [--password[=VALUE]] <file>`,
+		"Dump the /Encrypt dictionary, the decoded permissions and which password opened the file"},
 	{"dump signatures", `[--json] [--pretty] [--export-cms FILE] [--export-certs DIR] [--field NAME] [--password[=VALUE]] <file>`,
 		"Decompose digital-signature fields (signer, chain with key usage and CRL/OCSP URLs, ByteRange coverage; no trust verdict, no URL fetched); --export-cms/--export-certs write the CMS and certificates"},
 	{"validate", `[--profile pdfa-1b|pdfua-1-structural|pdfcpu] [--json] [--pretty] [--password[=VALUE]] <file>`,

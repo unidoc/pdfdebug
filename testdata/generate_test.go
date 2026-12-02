@@ -1055,6 +1055,13 @@ func TestGenerateFixtures(t *testing.T) {
 	//	aes-256-r6-user-owner.pdf: qpdf --encrypt --user-password=userpw --owner-password=ownerpw --bits=256 -- content-stream.pdf aes-256-r6-user-owner.pdf
 	//	aes-256-r6-owner-only.pdf: qpdf --encrypt --user-password= --owner-password=ownerpw --bits=256 -- content-stream.pdf aes-256-r6-owner-only.pdf
 	//	aes-256-r6-empty-owner.pdf: qpdf --encrypt --user-password=userpw --owner-password= --bits=256 --allow-insecure -- content-stream.pdf aes-256-r6-empty-owner.pdf
+	//
+	// testdata/encryption-summary holds two files with selectively restricted
+	// permissions, also built with qpdf, not regenerated here (qpdf 12.4.2, run
+	// in testdata/ after mkdir -p encryption-summary):
+	//
+	//	aes-256-r6-restricted.pdf (P -2108, /EncryptMetadata false): qpdf --encrypt --user-password=userpw --owner-password=ownerpw --bits=256 --cleartext-metadata --print=low --modify=form --extract=n -- content-stream.pdf encryption-summary/aes-256-r6-restricted.pdf
+	//	rc4-128-r3-restricted.pdf (P -2588): qpdf --allow-weak-crypto --encrypt --user-password=userpw --owner-password=ownerpw --bits=128 --use-aes=n --print=low --modify=annotate --extract=n --accessibility=n -- content-stream.pdf encryption-summary/rc4-128-r3-restricted.pdf
 	const passwordPad = "\x28\xbf\x4e\x5e\x4e\x75\x8a\x41\x64\x00\x4e\x56\xff\xfa\x01\x08" +
 		"\x2e\x2e\x00\xb6\xd0\x68\x3e\x80\x2f\x0c\xa9\xfe\x64\x53\x69\x7a"
 	encryptionFixtures := []struct {

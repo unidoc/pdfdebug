@@ -62,6 +62,7 @@ var consumerBoundMethods = []string{
 	"GetImagePageGroups",
 	"GetDiskStatus",
 	"SetWatchedTabs",
+	"GetEncryptionSummary",
 }
 
 // bindingRelPath is the regenerated Wails JS binding for PDFService.

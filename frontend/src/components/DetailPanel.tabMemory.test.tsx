@@ -75,6 +75,7 @@ vi.mock('../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', 
   GetEmbeddedFiles: vi.fn().mockResolvedValue({ files: [] }),
   GetEmbeddedFileBytes: vi.fn(),
   GetDocumentMetadata: vi.fn().mockResolvedValue({ info: {}, xmp: '' }),
+  GetEncryptionSummary: vi.fn().mockResolvedValue({ encrypted: false }),
   SaveEmbeddedFileToFile: vi.fn(),
   Validate: vi.fn().mockResolvedValue({ problems: [], rules: [], scope: '' }),
 }));

@@ -1,7 +1,7 @@
 # Document data commands
 
 The commands for what a document carries besides its pages: attachments,
-metadata and signatures.
+metadata, encryption and signatures.
 
 Back to the [CLI usage guide](../cli-usage.md).
 
@@ -19,6 +19,98 @@ or the one that does has no `/EmbeddedFile` stream.
 `pdfdebug dump metadata [--json] [--pretty] [--password[=VALUE]] <file>`
 
 Prints the `/Info` dictionary fields and the XMP packet.
+
+### `dump encryption`
+
+`pdfdebug dump encryption [--json] [--pretty] [--password[=VALUE]] <file>`
+
+Prints the `/Encrypt` dictionary as written, the `/P` permissions decoded and
+how the file was opened, so a file written with UniPDF can be checked without
+`qpdf --show-encryption`. An unencrypted file prints `not encrypted`, or
+`{"encrypted":false}` with `--json`, and exits 0.
+
+The file is opened as on every other command. When it needs a password and
+none opens it, the command exits 2 with the usual error object
+(`password required`, `wrong password`, or `unsupported security handler`
+with `detail`) and prints nothing about the dictionary. A trailer whose
+`/Encrypt` is a direct dictionary instead of a reference also exits 2 with
+`unsupported security handler`: pdfcpu opens such a file without decrypting
+it, so its strings and streams are still encrypted.
+
+For `--password=userpw` on an AES-256 R6 file:
+
+```
+Encrypted:                            yes
+Object:                               5 0 R
+Filter:                               Standard
+V:                                    5
+R:                                    6
+Length:                               256
+Crypt filters:
+  StdCF:                              CFM AESV3, AuthEvent DocOpen, Length 32
+StmF:                                 StdCF
+StrF:                                 StdCF
+Stream method:                        AESV3
+String method:                        AESV3
+File method:                          AESV3
+EncryptMetadata:                      true
+P:                                    -4 (0xFFFFFFFC)
+Permissions:
+  print (bit 3):                      allowed
+  modify (bit 4):                     allowed
+  copy (bit 5):                       allowed
+  annotate (bit 6):                   allowed
+  fill forms (bit 9):                 allowed
+  extract for accessibility (bit 10): allowed
+  assemble (bit 11):                  allowed
+  high-quality print (bits 3, 12):    allowed
+Authenticated as:                     user password
+```
+
+Rows for entries the dictionary does not have (SubFilter, Length, crypt
+filters, StmF, StrF, EFF) are left out. `--json` fields:
+
+- `encrypted`; then, on an encrypted file only, `object` (the `N G R` of
+  `/Encrypt`), `filter`, `subFilter`, `v`, `r`, `length` (bits, absent when the
+  dictionary has none), `cryptFilters` (one `{name, cfm, authEvent, length}`
+  per `/CF` entry, sorted by name), `stmF`, `strF`, `eff`.
+- `streamMethod`, `stringMethod`, `fileMethod`: `RC4` for V 1-3. From V4 on,
+  the `/CFM` of the crypt filter `/StmF`, `/StrF` and `/EFF` name, with `V2`
+  shown as `RC4`, an absent `/CFM` as `None` and an absent or `Identity` name
+  as `Identity`; an absent `/EFF` uses `/StmF`. A name with no `/CF` entry
+  shows as `unknown filter <name>`, and a `/StmF`, `/StrF` or `/EFF` that is
+  not a name as `unknown`.
+- `encryptMetadata`: `/EncryptMetadata`, `true` when absent.
+- `p`: `/P` as a signed 32-bit integer (a value written unsigned is folded),
+  and `permissions`: `print`, `modify`, `copy`, `annotate`, `fillForms`,
+  `extractForAccessibility`, `assemble`, `printHighQuality`, decoded with
+  the rules below. Bits are numbered from 1, as in ISO 32000-1 Table 22.
+- `authenticatedAs`: `user` or `owner`, the password that opened the file.
+- `emptyPassword`: `true` when that password was the empty one, for example
+  a file whose owner password is empty opened with no `--password`.
+- `warning`: present only when an entry could not be read: it has the wrong
+  type, or its reference points at no object.
+
+No password is ever printed, and neither are `/O`, `/U`, `/OE`, `/UE`, `/Perms`
+or the `/ID`; `dump object --ref` on the `/Encrypt` object shows those.
+
+| Permission | R2 | R3 and later |
+| --- | --- | --- |
+| `print` | bit 3 | bit 3 |
+| `modify` | bit 4 | bit 4 |
+| `copy` | bit 5 | bit 5 |
+| `annotate` | bit 6 | bit 6 |
+| `fillForms` | bit 6 | bit 9 |
+| `extractForAccessibility` | bit 5 | bit 10 |
+| `assemble` | bit 4 | bit 11 |
+| `printHighQuality` | bit 3 | bits 3 and 12 |
+
+These are qpdf's rules, and the plain-text labels name the bits for the
+file's revision. Bit 10 is reported as written, although PDF 2.0 tells readers
+to ignore it. Permissions are reported, never enforced.
+
+The app shows the same rows in an Encryption section at the top of the
+Metadata tab.
 
 ### `dump signatures`
 

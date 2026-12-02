@@ -89,6 +89,8 @@ func dispatch(args []string) int {
 			return runEmbeddedDump(remaining)
 		case "metadata":
 			return runMetadataDump(remaining)
+		case "encryption":
+			return runEncryptionDump(remaining)
 		case "signatures":
 			return runSignaturesDump(remaining)
 		default:
@@ -156,6 +158,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  pdfdebug dump embedded --ref \"4 0 R\" file.pdf > factur-x.xml")
 	_, _ = fmt.Fprintln(w, "  pdfdebug dump embedded --name factur-x.xml file.pdf > factur-x.xml")
 	_, _ = fmt.Fprintln(w, "  pdfdebug dump metadata file.pdf")
+	_, _ = fmt.Fprintln(w, "  pdfdebug dump encryption file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug dump signatures file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug validate file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug validate --profile pdfua-1-structural file.pdf")
