@@ -809,3 +809,32 @@ func TestEncryptionSummary_EncryptBytesOutsideTrailers(t *testing.T) {
 		})
 	}
 }
+
+// countingZeros is an endless file of zero bytes that counts what is read.
+type countingZeros struct{ read int64 }
+
+func (c *countingZeros) ReadAt(p []byte, _ int64) (int, error) {
+	clear(p)
+	c.read += int64(len(p))
+	return len(p), nil
+}
+
+// A cross-reference table with no trailer keyword in a huge file stops the
+// search when the read budget is used up, and every later read returns
+// nothing.
+func TestXrefWalk_BudgetBoundsReads(t *testing.T) {
+	f := &countingZeros{}
+	w := &xrefWalk{f: f, size: 1 << 40, budget: xrefWalkBudget}
+	if got := w.indexFrom(0, []byte("trailer")); got != -1 {
+		t.Errorf("indexFrom = %d, want -1", got)
+	}
+	if f.read > xrefWalkBudget {
+		t.Errorf("read %d bytes, want at most %d", f.read, xrefWalkBudget)
+	}
+	if b := w.sectionDict(0); b != nil {
+		t.Errorf("sectionDict after the budget = %q, want nil", b)
+	}
+	if f.read > xrefWalkBudget {
+		t.Errorf("read %d bytes after the budget ran out, want at most %d", f.read, xrefWalkBudget)
+	}
+}

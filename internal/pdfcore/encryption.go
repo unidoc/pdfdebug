@@ -295,18 +295,22 @@ var (
 	classicXrefStart = regexp.MustCompile(`^` + pdfSpace + `xref`)
 )
 
-// maxXrefSections bounds the /Prev chain walked by directEncryptInFile.
+// maxXrefSections bounds the sections directEncryptInFile visits.
 const maxXrefSections = 1024
 
 // sectionDictWindow is how many bytes of a trailer or cross-reference
 // stream dictionary directEncryptInFile reads.
 const sectionDictWindow = 64 << 10
 
+// xrefWalkBudget bounds the bytes directEncryptInFile reads over the whole
+// walk, so a crafted chain cannot make it read the file many times over.
+const xrefWalkBudget = 64 << 20
+
 // directEncryptInFile reports whether a trailer or cross-reference stream
 // dictionary of the file behind doc holds /Encrypt as a direct dictionary.
 // It follows startxref and each section's /Prev and /XRefStm, so bytes in
 // streams, strings or attached files are never matched. A file that cannot
-// be read, or whose chain breaks, reports false.
+// be read, whose chain breaks, or that uses up the read budget reports false.
 func directEncryptInFile(doc *DocumentState) bool {
 	f, err := openVerified(doc.FilePath, doc.fingerprint)
 	if err != nil {
@@ -314,57 +318,80 @@ func directEncryptInFile(doc *DocumentState) bool {
 	}
 	defer func() { _ = f.Close() }()
 
-	size := doc.FileSize
-	tail := readWindow(f, max(0, size-1024), 1024)
-	m := lastStartxref.FindAllSubmatch(tail, -1)
+	w := &xrefWalk{f: f, size: doc.FileSize, budget: xrefWalkBudget}
+	m := lastStartxref.FindAllSubmatch(w.read(max(0, w.size-1024), 1024), -1)
 	if len(m) == 0 {
 		return false
 	}
 	queue := []int64{parseOffset(m[len(m)-1][1])}
-	seen := map[int64]bool{}
-	for len(queue) > 0 && len(seen) < maxXrefSections {
+	queued := map[int64]bool{queue[0]: true}
+	for len(queue) > 0 && w.budget > 0 {
 		off := queue[0]
 		queue = queue[1:]
-		if off < 0 || off >= size || seen[off] {
+		if off < 0 || off >= w.size {
 			continue
 		}
-		seen[off] = true
-		dict := sectionDict(f, off, size)
+		dict := w.sectionDict(off)
 		if directEncryptKey.Match(dict) {
 			return true
 		}
 		for _, sm := range sectionOffsetKey.FindAllSubmatch(dict, -1) {
-			queue = append(queue, parseOffset(sm[1]))
+			next := parseOffset(sm[1])
+			if !queued[next] && len(queued) < maxXrefSections {
+				queued[next] = true
+				queue = append(queue, next)
+			}
 		}
 	}
 	return false
+}
+
+// xrefWalk reads a file for directEncryptInFile within a byte budget.
+type xrefWalk struct {
+	f      io.ReaderAt
+	size   int64
+	budget int64
+}
+
+// read returns up to n bytes from off, fewer when the budget runs low; a
+// short or failed read returns what was read.
+func (w *xrefWalk) read(off int64, n int) []byte {
+	n = int(min(int64(n), w.budget))
+	if n <= 0 {
+		return nil
+	}
+	b := make([]byte, n)
+	got, _ := w.f.ReadAt(b, off)
+	w.budget -= int64(got)
+	return b[:got]
 }
 
 // sectionDict returns the dictionary bytes of the cross-reference section at
 // off: the text after the trailer keyword up to startxref for a table, or the
 // text after obj up to the stream keyword for a stream. It returns nil when
 // off starts neither.
-func sectionDict(f io.ReaderAt, off, size int64) []byte {
-	head := readWindow(f, off, sectionDictWindow)
+func (w *xrefWalk) sectionDict(off int64) []byte {
+	head := w.read(off, sectionDictWindow)
 	switch {
 	case xrefStreamStart.Match(head):
 		start := bytes.Index(head, []byte("obj")) + len("obj")
 		return cutAt(head[start:], "stream")
 	case classicXrefStart.Match(head):
-		kw := indexFrom(f, off, size, []byte("trailer"))
+		kw := w.indexFrom(off, []byte("trailer"))
 		if kw < 0 {
 			return nil
 		}
-		return cutAt(readWindow(f, kw+int64(len("trailer")), sectionDictWindow), "startxref")
+		return cutAt(w.read(kw+int64(len("trailer")), sectionDictWindow), "startxref")
 	}
 	return nil
 }
 
-// indexFrom returns the file offset of the first sep at or after off, or -1.
-func indexFrom(f io.ReaderAt, off, size int64, sep []byte) int64 {
+// indexFrom returns the file offset of the first sep at or after off, or -1
+// when the file or the budget ends first.
+func (w *xrefWalk) indexFrom(off int64, sep []byte) int64 {
 	const chunk = 1 << 20
-	for pos := off; pos < size; pos += chunk - int64(len(sep)) {
-		b := readWindow(f, pos, chunk)
+	for pos := off; pos < w.size; pos += chunk - int64(len(sep)) {
+		b := w.read(pos, chunk)
 		if i := bytes.Index(b, sep); i >= 0 {
 			return pos + int64(i)
 		}
@@ -373,14 +400,6 @@ func indexFrom(f io.ReaderAt, off, size int64, sep []byte) int64 {
 		}
 	}
 	return -1
-}
-
-// readWindow returns up to n bytes of f from off; a short or failed read
-// returns what was read.
-func readWindow(f io.ReaderAt, off int64, n int) []byte {
-	b := make([]byte, n)
-	got, _ := f.ReadAt(b, off)
-	return b[:got]
 }
 
 // cutAt returns b up to the first sep, or all of b.
