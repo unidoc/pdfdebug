@@ -1,12 +1,14 @@
 package pdfcore
 
 import (
-	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
@@ -153,8 +155,8 @@ func directInt(d pdfcpu_types.Dict, key string) *int {
 // filter named by /StmF, /StrF and /EFF: Identity for the Identity name or an
 // absent entry (an absent /EFF uses the /StmF name), RC4 for V2, None for an
 // absent /CFM, and any other /CFM as written. A name with no /CF entry is
-// reported as "unknown filter <name>", and an entry that is not a name as
-// "unknown".
+// reported as "unknown filter <name>", and a /StmF, /StrF, /EFF or /CFM that
+// is not a name as "unknown".
 func effectiveMethods(encrypt pdfcpu_types.Dict, v int) (stream, str, file string) {
 	if v < 4 {
 		return "RC4", "RC4", "RC4"
@@ -180,6 +182,11 @@ func effectiveMethods(encrypt pdfcpu_types.Dict, v int) (stream, str, file strin
 		entry, ok := cf[name].(pdfcpu_types.Dict)
 		if !ok {
 			return "unknown filter " + name
+		}
+		if cfm := entry["CFM"]; cfm != nil {
+			if _, isName := cfm.(pdfcpu_types.Name); !isName {
+				return "unknown"
+			}
 		}
 		switch cfm := directName(entry, "CFM"); cfm {
 		case "":
@@ -234,17 +241,21 @@ func (ins *Inspector) GetEncryptionSummary(tabID string) (*EncryptionSummary, er
 		return nil, err
 	}
 	doc.pdfMu.Lock()
-	defer doc.pdfMu.Unlock()
-
-	xrt := doc.PDFContext.XRefTable
-	if xrt.Encrypt == nil {
+	encrypted := doc.PDFContext.XRefTable.Encrypt != nil
+	doc.pdfMu.Unlock()
+	if !encrypted {
 		// pdfcpu reads /Encrypt only as an indirect reference, so a direct
-		// dictionary leaves the file opened but not decrypted.
+		// dictionary leaves the file opened but not decrypted. The file read
+		// runs outside pdfMu.
 		if directEncryptInFile(doc) {
 			return nil, fmt.Errorf("%w: the trailer /Encrypt is a direct dictionary, which pdfcpu does not decrypt", ErrUnsupportedEncryption)
 		}
 		return &EncryptionSummary{}, nil
 	}
+
+	doc.pdfMu.Lock()
+	defer doc.pdfMu.Unlock()
+	xrt := doc.PDFContext.XRefTable
 	s := &EncryptionSummary{
 		Encrypted:       true,
 		Object:          refString(*xrt.Encrypt),
@@ -267,20 +278,126 @@ func (ins *Inspector) GetEncryptionSummary(tabID string) (*EncryptionSummary, er
 	return s, nil
 }
 
-// directEncryptPattern matches an /Encrypt key followed by a dictionary.
-var directEncryptPattern = regexp.MustCompile(`/Encrypt[\x00\t\n\f\r ]*<<`)
+// pdfSpace matches PDF white space and comments between tokens.
+const pdfSpace = `(?:[\x00\t\n\f\r ]|%[^\r\n]*)*`
 
-// directEncryptInFile reports whether the file behind doc holds /Encrypt
-// followed by a direct dictionary. /Encrypt is a trailer-only key, so a match
-// is a trailer or cross-reference stream dictionary. A file that cannot be
-// read reports false.
+var (
+	// directEncryptKey matches an /Encrypt key, #-escapes allowed, followed
+	// by a dictionary.
+	directEncryptKey = regexp.MustCompile(pdfName("Encrypt") + pdfSpace + `<<`)
+	// sectionOffsetKey matches a /Prev or /XRefStm key and its offset.
+	sectionOffsetKey = regexp.MustCompile(`(?:` + pdfName("Prev") + `|` + pdfName("XRefStm") + `)` + pdfSpace + `(\d{1,19})`)
+	// lastStartxref matches the startxref keyword and its offset.
+	lastStartxref = regexp.MustCompile(`startxref` + pdfSpace + `(\d{1,19})`)
+	// xrefStreamStart matches the "N G obj" header of a cross-reference stream.
+	xrefStreamStart = regexp.MustCompile(`^` + pdfSpace + `\d+` + pdfSpace + `\d+` + pdfSpace + `obj`)
+	// classicXrefStart matches the xref keyword of a cross-reference table.
+	classicXrefStart = regexp.MustCompile(`^` + pdfSpace + `xref`)
+)
+
+// maxXrefSections bounds the /Prev chain walked by directEncryptInFile.
+const maxXrefSections = 1024
+
+// sectionDictWindow is how many bytes of a trailer or cross-reference
+// stream dictionary directEncryptInFile reads.
+const sectionDictWindow = 64 << 10
+
+// directEncryptInFile reports whether a trailer or cross-reference stream
+// dictionary of the file behind doc holds /Encrypt as a direct dictionary.
+// It follows startxref and each section's /Prev and /XRefStm, so bytes in
+// streams, strings or attached files are never matched. A file that cannot
+// be read, or whose chain breaks, reports false.
 func directEncryptInFile(doc *DocumentState) bool {
 	f, err := openVerified(doc.FilePath, doc.fingerprint)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	return directEncryptPattern.MatchReader(bufio.NewReader(busyReader{f}))
+
+	size := doc.FileSize
+	tail := readWindow(f, max(0, size-1024), 1024)
+	m := lastStartxref.FindAllSubmatch(tail, -1)
+	if len(m) == 0 {
+		return false
+	}
+	queue := []int64{parseOffset(m[len(m)-1][1])}
+	seen := map[int64]bool{}
+	for len(queue) > 0 && len(seen) < maxXrefSections {
+		off := queue[0]
+		queue = queue[1:]
+		if off < 0 || off >= size || seen[off] {
+			continue
+		}
+		seen[off] = true
+		dict := sectionDict(f, off, size)
+		if directEncryptKey.Match(dict) {
+			return true
+		}
+		for _, sm := range sectionOffsetKey.FindAllSubmatch(dict, -1) {
+			queue = append(queue, parseOffset(sm[1]))
+		}
+	}
+	return false
+}
+
+// sectionDict returns the dictionary bytes of the cross-reference section at
+// off: the text after the trailer keyword up to startxref for a table, or the
+// text after obj up to the stream keyword for a stream. It returns nil when
+// off starts neither.
+func sectionDict(f io.ReaderAt, off, size int64) []byte {
+	head := readWindow(f, off, sectionDictWindow)
+	switch {
+	case xrefStreamStart.Match(head):
+		start := bytes.Index(head, []byte("obj")) + len("obj")
+		return cutAt(head[start:], "stream")
+	case classicXrefStart.Match(head):
+		kw := indexFrom(f, off, size, []byte("trailer"))
+		if kw < 0 {
+			return nil
+		}
+		return cutAt(readWindow(f, kw+int64(len("trailer")), sectionDictWindow), "startxref")
+	}
+	return nil
+}
+
+// indexFrom returns the file offset of the first sep at or after off, or -1.
+func indexFrom(f io.ReaderAt, off, size int64, sep []byte) int64 {
+	const chunk = 1 << 20
+	for pos := off; pos < size; pos += chunk - int64(len(sep)) {
+		b := readWindow(f, pos, chunk)
+		if i := bytes.Index(b, sep); i >= 0 {
+			return pos + int64(i)
+		}
+		if len(b) < chunk {
+			break
+		}
+	}
+	return -1
+}
+
+// readWindow returns up to n bytes of f from off; a short or failed read
+// returns what was read.
+func readWindow(f io.ReaderAt, off int64, n int) []byte {
+	b := make([]byte, n)
+	got, _ := f.ReadAt(b, off)
+	return b[:got]
+}
+
+// cutAt returns b up to the first sep, or all of b.
+func cutAt(b []byte, sep string) []byte {
+	if i := bytes.Index(b, []byte(sep)); i >= 0 {
+		return b[:i]
+	}
+	return b
+}
+
+// parseOffset parses the decimal digits of a file offset, -1 on overflow.
+func parseOffset(b []byte) int64 {
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // fillEncryptionSummary fills s from enc, whose top-level values are direct

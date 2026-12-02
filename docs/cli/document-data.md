@@ -78,8 +78,8 @@ filters, StmF, StrF, EFF) are left out. `--json` fields:
   the `/CFM` of the crypt filter `/StmF`, `/StrF` and `/EFF` name, with `V2`
   shown as `RC4`, an absent `/CFM` as `None` and an absent or `Identity` name
   as `Identity`; an absent `/EFF` uses `/StmF`. A name with no `/CF` entry
-  shows as `unknown filter <name>`, and a `/StmF`, `/StrF` or `/EFF` that is
-  not a name as `unknown`.
+  shows as `unknown filter <name>`, and a `/StmF`, `/StrF`, `/EFF` or `/CFM`
+  that is not a name, or whose reference points at no object, as `unknown`.
 - `encryptMetadata`: `/EncryptMetadata`, `true` when absent.
 - `p`: `/P` as a signed 32-bit integer (a value written unsigned is folded),
   and `permissions`: `print`, `modify`, `copy`, `annotate`, `fillForms`,

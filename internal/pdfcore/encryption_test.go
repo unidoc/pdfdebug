@@ -156,6 +156,7 @@ func TestEffectiveMethods(t *testing.T) {
 		{"unlisted CFM passes through", 4, pdfcpu_types.Dict{"CF": pdfcpu_types.Dict{"StdCF": cfDict("FancyCrypt")}, "StmF": pdfcpu_types.Name("StdCF"), "StrF": pdfcpu_types.Name("StdCF")}, "FancyCrypt", "FancyCrypt", "FancyCrypt"},
 		{"StmF not a name is unknown", 4, pdfcpu_types.Dict{"CF": stdAES, "StmF": pdfcpu_types.StringLiteral("StdCF"), "StrF": pdfcpu_types.Name("StdCF")}, "unknown", "AESV2", "unknown"},
 		{"EFF not a name is unknown", 4, pdfcpu_types.Dict{"CF": stdAES, "StmF": pdfcpu_types.Name("StdCF"), "StrF": pdfcpu_types.Name("StdCF"), "EFF": pdfcpu_types.Integer(1)}, "AESV2", "AESV2", "unknown"},
+		{"CFM not a name is unknown", 4, pdfcpu_types.Dict{"CF": pdfcpu_types.Dict{"StdCF": pdfcpu_types.Dict{"CFM": *pdfcpu_types.NewIndirectRef(99, 0)}}, "StmF": pdfcpu_types.Name("StdCF"), "StrF": pdfcpu_types.Name("StdCF")}, "unknown", "unknown", "unknown"},
 		{"name with no /CF entry", 4, pdfcpu_types.Dict{"CF": stdAES, "StmF": pdfcpu_types.Name("Missing"), "StrF": pdfcpu_types.Name("StdCF")}, "unknown filter Missing", "AESV2", "unknown filter Missing"},
 	}
 	for _, c := range cases {
@@ -688,47 +689,123 @@ func TestFillEncryptionSummary_DanglingReferences(t *testing.T) {
 	}
 }
 
-// directEncryptPDF returns a one-page PDF whose trailer holds /Encrypt as a
-// direct dictionary.
-func directEncryptPDF() []byte {
+// encryptTrailerPDF returns a one-page PDF with a classic cross-reference
+// table. content, when not empty, is the page's uncompressed content stream,
+// and trailerExtra is appended inside the trailer dictionary.
+func encryptTrailerPDF(content, trailerExtra string) []byte {
+	page := "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", page}
+	if content != "" {
+		objs[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>"
+		objs = append(objs, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content))
+	}
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
-	objs := []string{
-		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
-	}
-	offsets := make([]int, len(objs))
-	for i, o := range objs {
-		offsets[i] = b.Len()
-		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
-	}
+	offsets := writeObjects(&b, objs)
 	xref := b.Len()
 	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
 	for _, off := range offsets {
 		fmt.Fprintf(&b, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <00> /U <00> >> /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, trailerExtra, xref)
 	return b.Bytes()
 }
 
-// A trailer /Encrypt written as a direct dictionary, which pdfcpu opens
-// without decrypting, is an unsupported-encryption error, not "not encrypted".
-func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "direct-encrypt.pdf")
-	if err := os.WriteFile(path, directEncryptPDF(), 0o600); err != nil {
+// writeObjects writes objs as objects 1..n and returns their offsets.
+func writeObjects(b *bytes.Buffer, objs []string) []int {
+	offsets := make([]int, len(objs))
+	for i, o := range objs {
+		offsets[i] = b.Len()
+		fmt.Fprintf(b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	return offsets
+}
+
+// xrefStreamPDF returns a one-page PDF whose only cross-reference section is
+// an uncompressed cross-reference stream with dictExtra in its dictionary.
+func xrefStreamPDF(dictExtra string) []byte {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.5\n")
+	offsets := writeObjects(&b, objs)
+	xref := b.Len()
+	row := func(typ byte, off int, gen uint16) []byte {
+		return []byte{typ, byte(off >> 24), byte(off >> 16), byte(off >> 8), byte(off), byte(gen >> 8), byte(gen)}
+	}
+	var rows []byte
+	rows = append(rows, row(0, 0, 0xFFFF)...)
+	for _, off := range append(offsets, xref) {
+		rows = append(rows, row(1, off, 0)...)
+	}
+	fmt.Fprintf(&b, "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 2] /Root 1 0 R %s /ID [<01> <01>] /Length %d >>\nstream\n", dictExtra, len(rows))
+	b.Write(rows)
+	fmt.Fprintf(&b, "\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", xref)
+	return b.Bytes()
+}
+
+// openBytes writes data to a temp file and opens it in ins as tabID.
+func openBytes(t *testing.T, ins *Inspector, tabID string, data []byte) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), tabID+".pdf")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ins := NewInspector()
-	if _, err := ins.Open("direct", path); err != nil {
+	if _, err := ins.Open(tabID, path); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer func() { _ = ins.Close("direct") }()
-	s, err := ins.GetEncryptionSummary("direct")
-	if !errors.Is(err, ErrUnsupportedEncryption) {
-		t.Fatalf("GetEncryptionSummary = %+v, %v; want ErrUnsupportedEncryption", s, err)
+	t.Cleanup(func() { _ = ins.Close(tabID) })
+}
+
+const directEncryptDict = "<< /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <00> /U <00> >>"
+
+// A /Encrypt written as a direct dictionary, which pdfcpu opens without
+// decrypting, is an unsupported-encryption error, not "not encrypted". It is
+// found in a trailer, in a trailer reached through /Prev, under a #-escaped
+// key and in a cross-reference stream dictionary.
+func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
+	base := encryptTrailerPDF("", "/Encrypt "+directEncryptDict)
+	baseXref := bytes.Index(base, []byte("\nxref\n")) + 1
+	catalog := "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+	update := catalog + fmt.Sprintf("xref\n0 2\n0000000000 65535 f \n%010d 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Prev %d /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", len(base), baseXref, len(base)+len(catalog))
+	cases := map[string][]byte{
+		"trailer":          base,
+		"older trailer":    append(append([]byte{}, base...), update...),
+		"escaped key":      encryptTrailerPDF("", "/Encryp#74 "+directEncryptDict),
+		"cross-ref stream": xrefStreamPDF("/Encrypt " + directEncryptDict),
 	}
-	if !strings.Contains(err.Error(), "direct dictionary") {
-		t.Errorf("error %q does not say the /Encrypt is a direct dictionary", err)
+	for label, data := range cases {
+		t.Run(label, func(t *testing.T) {
+			ins := NewInspector()
+			openBytes(t, ins, "direct", data)
+			s, err := ins.GetEncryptionSummary("direct")
+			if !errors.Is(err, ErrUnsupportedEncryption) {
+				t.Fatalf("GetEncryptionSummary = %+v, %v; want ErrUnsupportedEncryption", s, err)
+			}
+			if !strings.Contains(err.Error(), "direct dictionary") {
+				t.Errorf("error %q does not say the /Encrypt is a direct dictionary", err)
+			}
+		})
+	}
+}
+
+// /Encrypt bytes outside the cross-reference sections, here in a page's
+// uncompressed content stream, leave an unencrypted file "not encrypted".
+func TestEncryptionSummary_EncryptBytesOutsideTrailers(t *testing.T) {
+	content := "BT (trailer << /Encrypt << /Filter /Standard >> >> startxref 0) Tj ET"
+	for label, data := range map[string][]byte{
+		"classic table":    encryptTrailerPDF(content, ""),
+		"cross-ref stream": xrefStreamPDF(""),
+	} {
+		t.Run(label, func(t *testing.T) {
+			ins := NewInspector()
+			openBytes(t, ins, "plain", data)
+			s, err := ins.GetEncryptionSummary("plain")
+			if err != nil {
+				t.Fatalf("GetEncryptionSummary: %v", err)
+			}
+			if s.Encrypted {
+				t.Errorf("Encrypted = true, want false")
+			}
+		})
 	}
 }
