@@ -308,7 +308,8 @@ const xrefWalkBudget = 64 << 20
 
 // directEncryptInFile reports whether a trailer or cross-reference stream
 // dictionary of the file behind doc holds /Encrypt as a direct dictionary.
-// It follows startxref and each section's /Prev and /XRefStm, so bytes in
+// It follows the last startxref and each section's /Prev and /XRefStm, each
+// shifted by the offset of the %PDF- header as pdfcpu does, so bytes in
 // streams, strings or attached files are never matched. A file that cannot
 // be read, whose chain breaks, or that uses up the read budget reports false.
 func directEncryptInFile(doc *DocumentState) bool {
@@ -319,11 +320,12 @@ func directEncryptInFile(doc *DocumentState) bool {
 	defer func() { _ = f.Close() }()
 
 	w := &xrefWalk{f: f, size: doc.FileSize, budget: xrefWalkBudget}
-	m := lastStartxref.FindAllSubmatch(w.read(max(0, w.size-1024), 1024), -1)
-	if len(m) == 0 {
+	header := max(0, w.indexFrom(0, []byte("%PDF-")))
+	start := w.lastStartxref()
+	if start < 0 {
 		return false
 	}
-	queue := []int64{parseOffset(m[len(m)-1][1])}
+	queue := []int64{start + header}
 	queued := map[int64]bool{queue[0]: true}
 	for len(queue) > 0 && w.budget > 0 {
 		off := queue[0]
@@ -337,6 +339,9 @@ func directEncryptInFile(doc *DocumentState) bool {
 		}
 		for _, sm := range sectionOffsetKey.FindAllSubmatch(dict, -1) {
 			next := parseOffset(sm[1])
+			if next >= 0 {
+				next += header
+			}
 			if !queued[next] && len(queued) < maxXrefSections {
 				queued[next] = true
 				queue = append(queue, next)
@@ -366,22 +371,40 @@ func (w *xrefWalk) read(off int64, n int) []byte {
 	return b[:got]
 }
 
-// sectionDict returns the dictionary bytes of the cross-reference section at
-// off: the text after the trailer keyword up to startxref for a table, or the
-// text after obj up to the stream keyword for a stream. It returns nil when
-// off starts neither.
+// lastStartxref returns the offset written after the last startxref keyword,
+// searching back from the end of the file in 512-byte steps as pdfcpu does,
+// or -1 when none is found within the file or the budget.
+func (w *xrefWalk) lastStartxref() int64 {
+	const step = 512
+	// Each window reaches past its step so a keyword and its offset that
+	// straddle a step boundary are still read whole.
+	const overlap = 64
+	for end := w.size; end > 0 && w.budget > 0; end -= step {
+		pos := max(0, end-step)
+		b := w.read(pos, int(min(end-pos+overlap, w.size-pos)))
+		if m := lastStartxref.FindAllSubmatch(b, -1); len(m) > 0 {
+			return parseOffset(m[len(m)-1][1])
+		}
+	}
+	return -1
+}
+
+// sectionDict returns the dictionary of the cross-reference section at off,
+// with strings and comments blanked: the dictionary after the trailer
+// keyword for a table, or after obj for a stream. It returns nil when off
+// starts neither or the dictionary does not close within the window.
 func (w *xrefWalk) sectionDict(off int64) []byte {
 	head := w.read(off, sectionDictWindow)
 	switch {
 	case xrefStreamStart.Match(head):
 		start := bytes.Index(head, []byte("obj")) + len("obj")
-		return cutAt(head[start:], "stream")
+		return closedDict(head[start:])
 	case classicXrefStart.Match(head):
 		kw := w.indexFrom(off, []byte("trailer"))
 		if kw < 0 {
 			return nil
 		}
-		return cutAt(w.read(kw+int64(len("trailer")), sectionDictWindow), "startxref")
+		return closedDict(w.read(kw+int64(len("trailer")), sectionDictWindow))
 	}
 	return nil
 }
@@ -402,12 +425,65 @@ func (w *xrefWalk) indexFrom(off int64, sep []byte) int64 {
 	return -1
 }
 
-// cutAt returns b up to the first sep, or all of b.
-func cutAt(b []byte, sep string) []byte {
-	if i := bytes.Index(b, []byte(sep)); i >= 0 {
-		return b[:i]
+// closedDict returns the dictionary that opens at the first << of b, up to
+// its balanced >>, with the bytes of literal strings, hex strings and
+// comments replaced by spaces so no key is matched inside them. It returns
+// nil when b holds no << or the dictionary does not close within b.
+func closedDict(b []byte) []byte {
+	start := bytes.Index(b, []byte("<<"))
+	if start < 0 {
+		return nil
 	}
-	return b
+	out := append([]byte(nil), b[start:]...)
+	depth := 0
+	for i := 0; i < len(out); i++ {
+		switch c := out[i]; {
+		case c == '%':
+			for ; i < len(out) && out[i] != '\r' && out[i] != '\n'; i++ {
+				out[i] = ' '
+			}
+		case c == '(':
+			// Literal string: balanced parentheses, a backslash escapes the
+			// next byte.
+			nest := 0
+			for ; i < len(out); i++ {
+				ch := out[i]
+				out[i] = ' '
+				if ch == '\\' {
+					if i+1 < len(out) {
+						i++
+						out[i] = ' '
+					}
+					continue
+				}
+				if ch == '(' {
+					nest++
+				} else if ch == ')' {
+					nest--
+					if nest == 0 {
+						break
+					}
+				}
+			}
+		case c == '<' && i+1 < len(out) && out[i+1] == '<':
+			depth++
+			i++
+		case c == '<':
+			for ; i < len(out) && out[i] != '>'; i++ {
+				out[i] = ' '
+			}
+			if i < len(out) {
+				out[i] = ' '
+			}
+		case c == '>' && i+1 < len(out) && out[i+1] == '>':
+			depth--
+			i++
+			if depth == 0 {
+				return out[:i+1]
+			}
+		}
+	}
+	return nil
 }
 
 // parseOffset parses the decimal digits of a file offset, -1 on overflow.

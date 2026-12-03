@@ -768,10 +768,12 @@ func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
 	catalog := "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
 	update := catalog + fmt.Sprintf("xref\n0 2\n0000000000 65535 f \n%010d 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Prev %d /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", len(base), baseXref, len(base)+len(catalog))
 	cases := map[string][]byte{
-		"trailer":          base,
-		"older trailer":    append(append([]byte{}, base...), update...),
-		"escaped key":      encryptTrailerPDF("", "/Encryp#74 "+directEncryptDict),
-		"cross-ref stream": xrefStreamPDF("/Encrypt " + directEncryptDict),
+		"trailer":             base,
+		"older trailer":       append(append([]byte{}, base...), update...),
+		"escaped key":         encryptTrailerPDF("", "/Encryp#74 "+directEncryptDict),
+		"cross-ref stream":    xrefStreamPDF("/Encrypt " + directEncryptDict),
+		"bytes before header": append(bytes.Repeat([]byte("x"), 200), base...),
+		"padding after EOF":   append(append([]byte{}, base...), bytes.Repeat([]byte(" "), 2048)...),
 	}
 	for label, data := range cases {
 		t.Run(label, func(t *testing.T) {
@@ -793,8 +795,9 @@ func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
 func TestEncryptionSummary_EncryptBytesOutsideTrailers(t *testing.T) {
 	content := "BT (trailer << /Encrypt << /Filter /Standard >> >> startxref 0) Tj ET"
 	for label, data := range map[string][]byte{
-		"classic table":    encryptTrailerPDF(content, ""),
-		"cross-ref stream": xrefStreamPDF(""),
+		"classic table":                   encryptTrailerPDF(content, ""),
+		"cross-ref stream":                xrefStreamPDF(""),
+		"older trailer with no startxref": olderTrailerWithoutStartxrefPDF("BT (/Encrypt << /Filter /Standard >>) Tj ET"),
 	} {
 		t.Run(label, func(t *testing.T) {
 			ins := NewInspector()
@@ -836,5 +839,49 @@ func TestXrefWalk_BudgetBoundsReads(t *testing.T) {
 	}
 	if f.read > xrefWalkBudget {
 		t.Errorf("read %d bytes after the budget ran out, want at most %d", f.read, xrefWalkBudget)
+	}
+}
+
+// olderTrailerWithoutStartxrefPDF returns an unencrypted PDF whose first
+// section's trailer has no startxref after it, followed by an incremental
+// update that adds an uncompressed stream holding content.
+func olderTrailerWithoutStartxrefPDF(content string) []byte {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := writeObjects(&b, objs)
+	baseXref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	b.WriteString("trailer\n<< /Size 4 /Root 1 0 R /ID [<01> <01>] >>\n")
+	obj4 := b.Len()
+	fmt.Fprintf(&b, "4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n", len(content), content)
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 1\n0000000000 65535 f \n4 1\n%010d 00000 n \n", obj4)
+	fmt.Fprintf(&b, "trailer\n<< /Size 5 /Root 1 0 R /Prev %d /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", baseXref, xref)
+	return b.Bytes()
+}
+
+func TestClosedDict(t *testing.T) {
+	cases := []struct {
+		label, in, want string
+	}{
+		{"nested dictionaries", "x << /A << /B 1 >> /C 2 >> rest", "<< /A << /B 1 >> /C 2 >>"},
+		{"literal string with >> and a key", "<< /A (>> /Encrypt <<) /B 1 >> rest", "<< /A                  /B 1 >>"},
+		{"escaped parenthesis", `<< /A (a\) >>) /B 1 >> rest`, "<< /A          /B 1 >>"},
+		{"nested parentheses", "<< /A (a (b) >>) /B 1 >> rest", "<< /A            /B 1 >>"},
+		{"hex string", "<< /ID [<0a3e> <01>] >> rest", "<< /ID [           ] >>"},
+		{"comment", "<< /A 1 % >> /Encrypt <<\n/B 2 >> rest", "<< /A 1                 \n/B 2 >>"},
+		{"unclosed", "<< /A << /B 1 >>", ""},
+		{"no dictionary", "/A 1", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			if got := string(closedDict([]byte(c.in))); got != c.want {
+				t.Errorf("closedDict(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
 	}
 }
