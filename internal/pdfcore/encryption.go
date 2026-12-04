@@ -308,10 +308,15 @@ const xrefWalkBudget = 64 << 20
 
 // directEncryptInFile reports whether a trailer or cross-reference stream
 // dictionary of the file behind doc holds /Encrypt as a direct dictionary.
-// It follows the last startxref and each section's /Prev and /XRefStm, each
-// shifted by the offset of the %PDF- header as pdfcpu does, so bytes in
-// streams, strings or attached files are never matched. A file that cannot
-// be read, whose chain breaks, or that uses up the read budget reports false.
+// It follows the last startxref and each section's /Prev and /XRefStm, so
+// bytes in streams, strings or attached files are never matched. Every
+// offset is shifted by the offset of the %PDF- header. pdfcpu shifts only
+// startxref, so with bytes before the header it misses the older sections
+// and falls back to its repair scan, which still reads them. When the chain
+// breaks (no startxref, an offset outside the file, or a section that is
+// neither a table nor a stream), it checks every trailer dictionary in the
+// file, as pdfcpu's repair scan does. A file that cannot be read, or that
+// uses up the read budget, reports false.
 func directEncryptInFile(doc *DocumentState) bool {
 	f, err := openVerified(doc.FilePath, doc.fingerprint)
 	if err != nil {
@@ -322,18 +327,24 @@ func directEncryptInFile(doc *DocumentState) bool {
 	w := &xrefWalk{f: f, size: doc.FileSize, budget: xrefWalkBudget}
 	header := max(0, w.indexFrom(0, []byte("%PDF-")))
 	start := w.lastStartxref()
-	if start < 0 {
-		return false
+	broken := start < 0
+	var queue []int64
+	if !broken {
+		queue = append(queue, start+header)
 	}
-	queue := []int64{start + header}
-	queued := map[int64]bool{queue[0]: true}
+	queued := map[int64]bool{start + header: true}
 	for len(queue) > 0 && w.budget > 0 {
 		off := queue[0]
 		queue = queue[1:]
 		if off < 0 || off >= w.size {
+			broken = true
 			continue
 		}
 		dict := w.sectionDict(off)
+		if dict == nil {
+			broken = true
+			continue
+		}
 		if directEncryptKey.Match(dict) {
 			return true
 		}
@@ -346,6 +357,22 @@ func directEncryptInFile(doc *DocumentState) bool {
 				queued[next] = true
 				queue = append(queue, next)
 			}
+		}
+	}
+	return broken && w.anyTrailerDirectEncrypt()
+}
+
+// anyTrailerDirectEncrypt reports whether any trailer dictionary in the file
+// holds /Encrypt as a direct dictionary, within the read budget.
+func (w *xrefWalk) anyTrailerDirectEncrypt() bool {
+	for pos := int64(0); w.budget > 0; {
+		kw := w.indexFrom(pos, []byte("trailer"))
+		if kw < 0 {
+			return false
+		}
+		pos = kw + int64(len("trailer"))
+		if directEncryptKey.Match(closedDict(w.read(pos, sectionDictWindow))) {
+			return true
 		}
 	}
 	return false
@@ -372,10 +399,10 @@ func (w *xrefWalk) read(off int64, n int) []byte {
 }
 
 // lastStartxref returns the offset written after the last startxref keyword,
-// searching back from the end of the file in 512-byte steps as pdfcpu does,
-// or -1 when none is found within the file or the budget.
+// searching back from the end of the file as pdfcpu does, or -1 when none is
+// found within the file or the budget.
 func (w *xrefWalk) lastStartxref() int64 {
-	const step = 512
+	const step = 64 << 10
 	// Each window reaches past its step so a keyword and its offset that
 	// straddle a step boundary are still read whole.
 	const overlap = 64
@@ -567,7 +594,7 @@ func fillEncryptionSummary(s *EncryptionSummary, enc pdfcpu_types.Dict, doc *Doc
 	s.StreamMethod, s.StringMethod, s.FileMethod = effectiveMethods(enc, s.V)
 
 	emd := true
-	if v, ok := enc["EncryptMetadata"]; ok && !dangling(enc, "", "EncryptMetadata") {
+	if v, ok := enc["EncryptMetadata"]; ok && v != nil && !dangling(enc, "", "EncryptMetadata") {
 		if b, isBool := v.(pdfcpu_types.Boolean); isBool {
 			emd = b.Value()
 		} else {

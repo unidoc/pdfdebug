@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -361,5 +364,40 @@ Warning:          /P is missing or not an integer
 	}
 	if b.String() != want {
 		t.Errorf("plain text =\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+// A trailer /Encrypt written as a direct dictionary exits 2 with the same
+// unsupported-handler error object as an open, with the cause in detail.
+func TestEncryptionDump_DirectEncryptDictionary(t *testing.T) {
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"}
+	offsets := make([]int, len(objs))
+	for i, o := range objs {
+		offsets[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	xref := b.Len()
+	b.WriteString("xref\n0 4\n0000000000 65535 f \n")
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size 4 /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <00> /U <00> >> /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	path := filepath.Join(t.TempDir(), "direct-encrypt.pdf")
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := runDispatch(t, "dump", "encryption", path)
+	if code != 2 {
+		t.Fatalf("exit %d, want 2\nstderr: %s", code, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	errs := stderrObjects(stderr)
+	if len(errs) != 1 || errs[0]["error"] != unsupportedError || !strings.Contains(errs[0]["detail"], "direct dictionary") {
+		t.Errorf("stderr objects = %v, want one %q error with a detail naming the direct dictionary", errs, unsupportedError)
 	}
 }

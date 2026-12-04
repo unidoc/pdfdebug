@@ -608,6 +608,9 @@ func TestFillEncryptionSummary_Warnings(t *testing.T) {
 		{"StmF not a name below V4", pdfcpu_types.Dict{
 			"V": pdfcpu_types.Integer(2), "R": pdfcpu_types.Integer(3), "P": pdfcpu_types.Integer(-4), "StmF": pdfcpu_types.Integer(1),
 		}, "/StmF is not a name"},
+		{"EncryptMetadata null is absent", pdfcpu_types.Dict{
+			"V": pdfcpu_types.Integer(2), "R": pdfcpu_types.Integer(3), "P": pdfcpu_types.Integer(-4), "EncryptMetadata": nil,
+		}, ""},
 		{"empty name is a name", pdfcpu_types.Dict{
 			"V": pdfcpu_types.Integer(2), "R": pdfcpu_types.Integer(3), "P": pdfcpu_types.Integer(-4), "SubFilter": pdfcpu_types.Name(""),
 		}, ""},
@@ -774,6 +777,8 @@ func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
 		"cross-ref stream":    xrefStreamPDF("/Encrypt " + directEncryptDict),
 		"bytes before header": append(bytes.Repeat([]byte("x"), 200), base...),
 		"padding after EOF":   append(append([]byte{}, base...), bytes.Repeat([]byte(" "), 2048)...),
+		"older cross-ref stream, bytes before header": append(bytes.Repeat([]byte("x"), 200), xrefStreamUpdatePDF("/Encrypt "+directEncryptDict)...),
+		"startxref off by a few bytes":                shiftStartxref(base, 3),
 	}
 	for label, data := range cases {
 		t.Run(label, func(t *testing.T) {
@@ -884,4 +889,31 @@ func TestClosedDict(t *testing.T) {
 			}
 		})
 	}
+}
+
+// xrefStreamUpdatePDF returns xrefStreamPDF(baseExtra) followed by an
+// incremental update whose cross-reference stream reaches the first one
+// through /Prev.
+func xrefStreamUpdatePDF(baseExtra string) []byte {
+	base := xrefStreamPDF(baseExtra)
+	baseXref := bytes.Index(base, []byte("\n4 0 obj")) + 1
+	var b bytes.Buffer
+	b.Write(base)
+	xref := b.Len()
+	row := []byte{1, byte(xref >> 24), byte(xref >> 16), byte(xref >> 8), byte(xref), 0, 0}
+	fmt.Fprintf(&b, "5 0 obj\n<< /Type /XRef /Size 6 /Index [5 1] /W [1 4 2] /Root 1 0 R /Prev %d /ID [<01> <01>] /Length %d >>\nstream\n", baseXref, len(row))
+	b.Write(row)
+	fmt.Fprintf(&b, "\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", xref)
+	return b.Bytes()
+}
+
+// shiftStartxref returns data with the last startxref offset increased by d.
+func shiftStartxref(data []byte, d int) []byte {
+	i := bytes.LastIndex(data, []byte("startxref\n")) + len("startxref\n")
+	j := i + bytes.IndexByte(data[i:], '\n')
+	var off int
+	_, _ = fmt.Sscanf(string(data[i:j]), "%d", &off)
+	out := append([]byte{}, data[:i]...)
+	out = fmt.Appendf(out, "%d", off+d)
+	return append(out, data[j:]...)
 }

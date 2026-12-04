@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,6 +38,9 @@ func execEncryptionDump(filePath string, jsonOut, pretty bool) (exitCode int) {
 	defer func() { _ = ins.Close("cli") }()
 
 	s, err := ins.GetEncryptionSummary("cli")
+	if errors.Is(err, pdfcore.ErrUnsupportedEncryption) {
+		return handleOpenError(err, filePath)
+	}
 	if err != nil {
 		writeJSONError(os.Stderr, err.Error())
 		return 2

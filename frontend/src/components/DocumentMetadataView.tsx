@@ -40,8 +40,9 @@ const INFO_ORDER = ['Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Produc
 
 /**
  * Document-level metadata view. Eager-fetches the metadata on tabId change and
- * the encryption summary once per tabId while active; both are cached in
- * component state for the document lifetime (tabId change resets).
+ * the encryption summary when the tab is active and the tabId differs from the
+ * last one fetched, so returning to a tab fetches it again; both are kept in
+ * component state until the tabId changes.
  */
 export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProps) {
   const [data, setData] = useState<DocumentMetadataData | null>(null);
