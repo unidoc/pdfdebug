@@ -55,6 +55,7 @@ vi.mock(
     GetSignatures: vi.fn().mockResolvedValue([]),
     GetEmbeddedFileBytes: (...a: unknown[]) => mockGetEmbeddedFileBytes(...a),
     GetDocumentMetadata: (...a: unknown[]) => mockGetDocumentMetadata(...a),
+    GetEncryptionSummary: vi.fn().mockResolvedValue({ encrypted: false }),
     SaveEmbeddedFileToFile: (...a: unknown[]) => mockSaveEmbeddedFileToFile(...a),
   })
 );

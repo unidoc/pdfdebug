@@ -2,7 +2,7 @@
 
 `pdfdebug` inspects the internal structure of a PDF from the command line: its
 object tree, indirect objects, content streams, fonts, images, cross-reference
-table, embedded files, metadata, and digital signatures. It also runs bounded
+table, embedded files, metadata, encryption, and digital signatures. It also runs bounded
 structural checks and computes a structural diff between two PDFs.
 Everything is read-only - `pdfdebug` never modifies the file you point it at.
 
@@ -101,6 +101,7 @@ Each description links to the command's section on its reference page.
 | `dump font` | [A font view (encoding, CMap, glyph mapping, health)](cli/images-and-fonts.md#dump-font) | `--ref`, `--glyphs` |
 | `dump embedded` | [Embedded/associated files; extracts one's bytes to stdout](cli/document-data.md#dump-embedded) | `--ref`/`--name` |
 | `dump metadata` | [The `/Info` dictionary fields and the XMP packet](cli/document-data.md#dump-metadata) | - |
+| `dump encryption` | [The `/Encrypt` dictionary, the decoded permissions and which password opened the file](cli/document-data.md#dump-encryption) | - |
 | `dump signatures` | [Digital-signature decomposition (signer, chain with key usage and CRL/OCSP URLs, ByteRange coverage; no trust verdict)](cli/document-data.md#dump-signatures) | `--export-cms`, `--export-certs`, `--field` |
 | `validate` | [A named subset of structural checks per profile, listed on every run](cli/validate-and-diff.md#validate) | `--profile` |
 | `diff` | [Path-aligned structural diff of two PDFs](cli/validate-and-diff.md#diff) | `--full` |
@@ -157,8 +158,8 @@ synopsis on its reference page shows which of them it takes.
   `dump stream` and `dump bytes`.
 - [Images and fonts](cli/images-and-fonts.md): `dump images`, `dump image` and
   `dump font`.
-- [Document data](cli/document-data.md): `dump embedded`, `dump metadata` and
-  `dump signatures`.
+- [Document data](cli/document-data.md): `dump embedded`, `dump metadata`,
+  `dump encryption` and `dump signatures`.
 - [Validate and diff](cli/validate-and-diff.md): `validate` and `diff`.
 - [Scripting](cli/scripting.md): exit codes, a CI script, what is and is not
   machine output, and the update notice and how to turn it off.

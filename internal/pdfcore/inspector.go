@@ -225,6 +225,18 @@ const (
 	noUserPassword = "\xff\xfepdfdebug: no user password\xfe\xff"
 )
 
+// emptyPassword reports whether the attempt used the empty password: as the
+// owner password in either of its forms, or as the user password.
+func (c credentials) emptyPassword() bool {
+	switch c.role {
+	case AuthenticatedAsOwner:
+		return c.ownerPW == emptyOwnerPadded || c.ownerPW == emptyOwnerSASLprep
+	case AuthenticatedAsUser:
+		return c.userPW == ""
+	}
+	return false
+}
+
 // passwordAttempts returns the credential attempts an open tries in order.
 // Owner attempts come first, since pdfcpu checks the owner password before
 // the user password within each attempt. With no password, or an empty one,
