@@ -778,7 +778,6 @@ func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
 		"bytes before header": append(bytes.Repeat([]byte("x"), 200), base...),
 		"padding after EOF":   append(append([]byte{}, base...), bytes.Repeat([]byte(" "), 2048)...),
 		"older cross-ref stream, bytes before header": append(bytes.Repeat([]byte("x"), 200), xrefStreamUpdatePDF("/Encrypt "+directEncryptDict)...),
-		"startxref off by a few bytes":                shiftStartxref(base, 3),
 	}
 	for label, data := range cases {
 		t.Run(label, func(t *testing.T) {
@@ -916,4 +915,28 @@ func shiftStartxref(data []byte, d int) []byte {
 	out := append([]byte{}, data[:i]...)
 	out = fmt.Appendf(out, "%d", off+d)
 	return append(out, data[j:]...)
+}
+
+// A file whose cross-reference chain is broken (startxref a few bytes off)
+// reports "not encrypted": trailers are found only through the chain, so
+// /Encrypt bytes in a stream are never taken for a trailer, and a direct
+// /Encrypt in such a file goes unreported.
+func TestEncryptionSummary_BrokenChainReportsNotEncrypted(t *testing.T) {
+	content := "BT (trailer << /Encrypt << /Filter /Standard >> >> startxref 0) Tj ET"
+	files := map[string][]byte{
+		"encrypt bytes in a stream": encryptTrailerPDF(content, ""),
+		"direct encrypt":            encryptTrailerPDF("", "/Encrypt "+directEncryptDict),
+	}
+	for label, data := range files {
+		for _, d := range []int{3, -3} {
+			t.Run(fmt.Sprintf("%s, startxref %+d", label, d), func(t *testing.T) {
+				ins := NewInspector()
+				openBytes(t, ins, "plain", shiftStartxref(data, d))
+				s, err := ins.GetEncryptionSummary("plain")
+				if err != nil || s.Encrypted {
+					t.Errorf("summary %+v, err %v; want not encrypted", s, err)
+				}
+			})
+		}
+	}
 }
