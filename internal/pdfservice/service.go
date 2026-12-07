@@ -57,6 +57,7 @@ type inspectorAPI interface {
 	GetEmbeddedFiles(tabID string) (*pdfcore.EmbeddedFileList, error)
 	GetEmbeddedFileBytes(tabID string, nodeID string) ([]byte, error)
 	GetDocumentMetadata(tabID string) (*pdfcore.DocumentMetadata, error)
+	GetEncryptionSummary(tabID string) (*pdfcore.EncryptionSummary, error)
 	GetSignatures(tabID string) (*pdfcore.SignatureList, error)
 	Validate(tabID, profile string) (*pdfcore.ValidationResult, error)
 	DiffDocuments(leftTabID, rightTabID string) (*pdfcore.DiffResult, error)
@@ -585,6 +586,19 @@ func (s *PDFService) GetDocumentMetadata(tabID string) (*pdfcore.DocumentMetadat
 	func() {
 		defer recoverRuntimePanic("GetDocumentMetadata", &err)
 		result, err = s.inspector.GetDocumentMetadata(tabID)
+	}()
+	return result, err
+}
+
+// GetEncryptionSummary returns the /Encrypt dictionary, the decoded
+// permissions and the role the open authenticated as for the document in
+// tabID. An unencrypted document gives {encrypted:false}.
+func (s *PDFService) GetEncryptionSummary(tabID string) (*pdfcore.EncryptionSummary, error) {
+	var result *pdfcore.EncryptionSummary
+	var err error
+	func() {
+		defer recoverRuntimePanic("GetEncryptionSummary", &err)
+		result, err = s.inspector.GetEncryptionSummary(tabID)
 	}()
 	return result, err
 }

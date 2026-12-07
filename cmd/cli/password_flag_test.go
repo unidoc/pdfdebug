@@ -59,8 +59,8 @@ func checkEncryptionError(t *testing.T, code int, stderr, want string) {
 // Every command that opens a PDF takes --password in each of its forms, and
 // the file path is never taken as its value.
 func TestPasswordFlag_FormsOnEveryCommand(t *testing.T) {
-	if len(commandSpecs) != 19 {
-		t.Fatalf("commandSpecs has %d commands, want 19", len(commandSpecs))
+	if len(commandSpecs) != 20 {
+		t.Fatalf("commandSpecs has %d commands, want 20", len(commandSpecs))
 	}
 	enc := encryptedCopy(t, "userpw", "ownerpw")
 	for _, spec := range commandSpecs {
