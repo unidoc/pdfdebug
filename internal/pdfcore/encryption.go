@@ -2,6 +2,7 @@ package pdfcore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -247,7 +248,11 @@ func (ins *Inspector) GetEncryptionSummary(tabID string) (*EncryptionSummary, er
 		// pdfcpu reads /Encrypt only as an indirect reference, so a direct
 		// dictionary leaves the file opened but not decrypted. The file read
 		// runs outside pdfMu.
-		if directEncryptInFile(doc) {
+		direct, err := directEncryptInFile(doc)
+		if err != nil {
+			return nil, err
+		}
+		if direct {
 			return nil, fmt.Errorf("%w: the trailer /Encrypt is a direct dictionary, which pdfcpu does not decrypt", ErrUnsupportedEncryption)
 		}
 		return &EncryptionSummary{}, nil
@@ -315,11 +320,15 @@ const xrefWalkBudget = 64 << 20
 // and falls back to its repair scan, which still reads them. A file that
 // cannot be read, whose chain breaks (no startxref, an offset outside the
 // file, or a section that is neither a table nor a stream), or that uses up
-// the read budget reports false.
-func directEncryptInFile(doc *DocumentState) bool {
+// the read budget reports false. A file that changed since the open, or that
+// another process holds, returns ErrFileChanged or ErrFileBusy.
+func directEncryptInFile(doc *DocumentState) (bool, error) {
 	f, err := openVerified(doc.FilePath, doc.fingerprint)
+	if errors.Is(err, ErrFileChanged) || errors.Is(err, ErrFileBusy) {
+		return false, err
+	}
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer func() { _ = f.Close() }()
 
@@ -327,7 +336,7 @@ func directEncryptInFile(doc *DocumentState) bool {
 	header := max(0, w.indexFrom(0, []byte("%PDF-")))
 	start := w.lastStartxref()
 	if start < 0 {
-		return false
+		return false, nil
 	}
 	queue := []int64{start + header}
 	queued := map[int64]bool{queue[0]: true}
@@ -339,7 +348,7 @@ func directEncryptInFile(doc *DocumentState) bool {
 		}
 		dict := w.sectionDict(off)
 		if directEncryptKey.Match(dict) {
-			return true
+			return true, nil
 		}
 		for _, sm := range sectionOffsetKey.FindAllSubmatch(dict, -1) {
 			next := parseOffset(sm[1])
@@ -352,7 +361,7 @@ func directEncryptInFile(doc *DocumentState) bool {
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 // xrefWalk reads a file for directEncryptInFile within a byte budget.
@@ -404,7 +413,12 @@ func (w *xrefWalk) sectionDict(off int64) []byte {
 		start := bytes.Index(head, []byte("obj")) + len("obj")
 		return closedDict(head[start:])
 	case classicXrefStart.Match(head):
-		kw := w.indexFrom(off, []byte("trailer"))
+		kw := int64(bytes.Index(head, []byte("trailer")))
+		if kw >= 0 {
+			kw += off
+		} else if int64(len(head)) == sectionDictWindow {
+			kw = w.indexFrom(off+int64(len(head))-int64(len("trailer")), []byte("trailer"))
+		}
 		if kw < 0 {
 			return nil
 		}
@@ -416,7 +430,7 @@ func (w *xrefWalk) sectionDict(off int64) []byte {
 // indexFrom returns the file offset of the first sep at or after off, or -1
 // when the file or the budget ends first.
 func (w *xrefWalk) indexFrom(off int64, sep []byte) int64 {
-	const chunk = 1 << 20
+	const chunk = 64 << 10
 	for pos := off; pos < w.size; pos += chunk - int64(len(sep)) {
 		b := w.read(pos, chunk)
 		if i := bytes.Index(b, sep); i >= 0 {
@@ -430,9 +444,10 @@ func (w *xrefWalk) indexFrom(off int64, sep []byte) int64 {
 }
 
 // closedDict returns the dictionary that opens at the first << of b, up to
-// its balanced >>, with the bytes of literal strings, hex strings and
-// comments replaced by spaces so no key is matched inside them. It returns
-// nil when b holds no << or the dictionary does not close within b.
+// its balanced >>, with the bytes of literal strings, hex strings, comments
+// and the contents of nested dictionaries replaced by spaces, so only its own
+// keys can be matched. A nested dictionary keeps its outer << and >>. It
+// returns nil when b holds no << or the dictionary does not close within b.
 func closedDict(b []byte) []byte {
 	start := bytes.Index(b, []byte("<<"))
 	if start < 0 {
@@ -471,6 +486,9 @@ func closedDict(b []byte) []byte {
 			}
 		case c == '<' && i+1 < len(out) && out[i+1] == '<':
 			depth++
+			if depth > 2 {
+				out[i], out[i+1] = ' ', ' '
+			}
 			i++
 		case c == '<':
 			for ; i < len(out) && out[i] != '>'; i++ {
@@ -480,11 +498,16 @@ func closedDict(b []byte) []byte {
 				out[i] = ' '
 			}
 		case c == '>' && i+1 < len(out) && out[i+1] == '>':
+			if depth > 2 {
+				out[i], out[i+1] = ' ', ' '
+			}
 			depth--
 			i++
 			if depth == 0 {
 				return out[:i+1]
 			}
+		case depth > 1:
+			out[i] = ' '
 		}
 	}
 	return nil
@@ -545,12 +568,17 @@ func fillEncryptionSummary(s *EncryptionSummary, enc pdfcpu_types.Dict, doc *Doc
 	s.StrF = name(enc, "", "StrF")
 	s.EFF = name(enc, "", "EFF")
 
-	if cfObj, ok := enc["CF"]; ok && cfObj != nil {
+	if cfObj, ok := enc["CF"]; ok && cfObj != nil && !dangling(enc, "", "CF") {
 		cf := directDict(doc, cfObj)
 		if cf == nil {
 			warnings = append(warnings, "/CF is not a dictionary")
 		}
 		for _, cfName := range slices.Sorted(maps.Keys(cf)) {
+			if ref, isRef := cf[cfName].(pdfcpu_types.IndirectRef); isRef {
+				warnings = append(warnings, fmt.Sprintf("/CF entry %s %s does not resolve", cfName, refString(ref)))
+				delete(cf, cfName)
+				continue
+			}
 			entry := directDict(doc, cf[cfName])
 			if entry == nil {
 				warnings = append(warnings, fmt.Sprintf("/CF entry %s is not a dictionary", cfName))

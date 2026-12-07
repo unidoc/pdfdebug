@@ -771,12 +771,13 @@ func TestEncryptionSummary_DirectEncryptDictionary(t *testing.T) {
 	catalog := "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
 	update := catalog + fmt.Sprintf("xref\n0 2\n0000000000 65535 f \n%010d 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Prev %d /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", len(base), baseXref, len(base)+len(catalog))
 	cases := map[string][]byte{
-		"trailer":             base,
-		"older trailer":       append(append([]byte{}, base...), update...),
-		"escaped key":         encryptTrailerPDF("", "/Encryp#74 "+directEncryptDict),
-		"cross-ref stream":    xrefStreamPDF("/Encrypt " + directEncryptDict),
-		"bytes before header": append(bytes.Repeat([]byte("x"), 200), base...),
-		"padding after EOF":   append(append([]byte{}, base...), bytes.Repeat([]byte(" "), 2048)...),
+		"trailer":                            base,
+		"older trailer":                      append(append([]byte{}, base...), update...),
+		"escaped key":                        encryptTrailerPDF("", "/Encryp#74 "+directEncryptDict),
+		"cross-ref stream":                   xrefStreamPDF("/Encrypt " + directEncryptDict),
+		"bytes before header":                append(bytes.Repeat([]byte("x"), 200), base...),
+		"padding after EOF":                  append(append([]byte{}, base...), bytes.Repeat([]byte(" "), 2048)...),
+		"oldest of many incremental updates": manyUpdatesPDF(encryptTrailerPDF("", "/Encrypt "+directEncryptDict), 120),
 		"older cross-ref stream, bytes before header": append(bytes.Repeat([]byte("x"), 200), xrefStreamUpdatePDF("/Encrypt "+directEncryptDict)...),
 	}
 	for label, data := range cases {
@@ -802,6 +803,7 @@ func TestEncryptionSummary_EncryptBytesOutsideTrailers(t *testing.T) {
 		"classic table":                   encryptTrailerPDF(content, ""),
 		"cross-ref stream":                xrefStreamPDF(""),
 		"older trailer with no startxref": olderTrailerWithoutStartxrefPDF("BT (/Encrypt << /Filter /Standard >>) Tj ET"),
+		"nested /Encrypt in the trailer":  encryptTrailerPDF("", "/AppData << /Encrypt << /Note (x) >> >>"),
 	} {
 		t.Run(label, func(t *testing.T) {
 			ins := NewInspector()
@@ -872,7 +874,8 @@ func TestClosedDict(t *testing.T) {
 	cases := []struct {
 		label, in, want string
 	}{
-		{"nested dictionaries", "x << /A << /B 1 >> /C 2 >> rest", "<< /A << /B 1 >> /C 2 >>"},
+		{"nested dictionary contents blanked", "x << /A << /B 1 >> /C 2 >> rest", "<< /A <<      >> /C 2 >>"},
+		{"deeper nesting blanked", "<< /A << /Encrypt << /N 1 >> >> /P -4 >>", "<< /A <<                     >> /P -4 >>"},
 		{"literal string with >> and a key", "<< /A (>> /Encrypt <<) /B 1 >> rest", "<< /A                  /B 1 >>"},
 		{"escaped parenthesis", `<< /A (a\) >>) /B 1 >> rest`, "<< /A          /B 1 >>"},
 		{"nested parentheses", "<< /A (a (b) >>) /B 1 >> rest", "<< /A            /B 1 >>"},
@@ -938,5 +941,88 @@ func TestEncryptionSummary_BrokenChainReportsNotEncrypted(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// manyUpdatesPDF appends n incremental updates to base, each rewriting the
+// catalog and chained to the previous section through /Prev.
+func manyUpdatesPDF(base []byte, n int) []byte {
+	var b bytes.Buffer
+	b.Write(base)
+	prev := bytes.Index(base, []byte("\nxref\n")) + 1
+	for range n {
+		obj := b.Len()
+		b.WriteString("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+		xref := b.Len()
+		fmt.Fprintf(&b, "xref\n0 2\n0000000000 65535 f \n%010d 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Prev %d /ID [<01> <01>] >>\nstartxref\n%d\n%%%%EOF\n", obj, prev, xref)
+		prev = xref
+	}
+	return b.Bytes()
+}
+
+// A file saved over since the open returns ErrFileChanged instead of
+// reporting "not encrypted".
+func TestEncryptionSummary_FileChangedSinceOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "changed.pdf")
+	data := encryptTrailerPDF("", "")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ins := NewInspector()
+	if _, err := ins.Open("changed", path); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = ins.Close("changed") }()
+	if err := os.WriteFile(path, append(data, "% appended\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := ins.GetEncryptionSummary("changed"); !errors.Is(err, ErrFileChanged) {
+		t.Errorf("GetEncryptionSummary = %+v, %v; want ErrFileChanged", s, err)
+	}
+}
+
+// A /CF, or a /CF entry, whose reference points at no object is named as not
+// resolving, like every other entry.
+func TestFillEncryptionSummary_DanglingCryptFilters(t *testing.T) {
+	ctx, err := pdfcpu_render.CreateContextWithXRefTable(nil, pdfcpu_types.PaperSize["A4"])
+	if err != nil {
+		t.Fatalf("CreateContextWithXRefTable: %v", err)
+	}
+	doc := &DocumentState{PDFContext: ctx}
+	cases := []struct {
+		label string
+		cf    pdfcpu_types.Object
+		want  string
+	}{
+		{"CF", *pdfcpu_types.NewIndirectRef(99, 0), "/CF 99 0 R does not resolve"},
+		{"CF entry", pdfcpu_types.Dict{"StdCF": *pdfcpu_types.NewIndirectRef(98, 0)}, "/CF entry StdCF 98 0 R does not resolve"},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			enc := directDict(doc, pdfcpu_types.Dict{
+				"Filter": pdfcpu_types.Name("Standard"), "V": pdfcpu_types.Integer(4), "R": pdfcpu_types.Integer(4),
+				"P": pdfcpu_types.Integer(-4), "CF": c.cf, "StmF": pdfcpu_types.Name("StdCF"),
+			})
+			var s EncryptionSummary
+			fillEncryptionSummary(&s, enc, doc)
+			if s.Warning != c.want {
+				t.Errorf("Warning = %q, want %q", s.Warning, c.want)
+			}
+		})
+	}
+}
+
+// Reading the trailer of a classic section whose trailer keyword is in the
+// first window costs that window and the dictionary window, not a
+// megabyte-sized search, so long update chains fit in the budget.
+func TestXrefWalk_SectionDictReadsLittle(t *testing.T) {
+	section := "xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 /Prev 0 >>\nstartxref\n0\n%%EOF\n"
+	data := append([]byte(section), bytes.Repeat([]byte("% padding\n"), 300_000)...)
+	w := &xrefWalk{f: bytes.NewReader(data), size: int64(len(data)), budget: xrefWalkBudget}
+	if dict := w.sectionDict(0); !bytes.Contains(dict, []byte("/Prev 0")) {
+		t.Fatalf("sectionDict = %q, want the trailer dictionary", dict)
+	}
+	if used := xrefWalkBudget - w.budget; used > 2*sectionDictWindow {
+		t.Errorf("read %d bytes, want at most %d", used, 2*sectionDictWindow)
 	}
 }
