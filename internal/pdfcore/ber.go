@@ -412,3 +412,62 @@ func (n *berNormalizer) segment(parentOff, off, limit, depth int, base byte, bs 
 		p = e
 	}
 }
+
+// declaredElementLength returns the header size plus the declared content
+// length of the first BER/DER element in b, reading only the identifier and
+// length octets: the content itself need not be present. It accepts the tag
+// forms header accepts and a definite length of at most 4 octets; ok is false
+// for an indefinite length, a 0xFF length octet or a header cut short.
+func declaredElementLength(b []byte) (n int, ok bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	p := 1
+	if b[0]&0x1f == 0x1f {
+		var num int64
+		for i := 0; ; i++ {
+			if i == 5 || p >= len(b) {
+				return 0, false
+			}
+			c := b[p]
+			p++
+			if i == 0 && c == 0x80 {
+				return 0, false
+			}
+			num = num<<7 | int64(c&0x7f)
+			if c&0x80 == 0 {
+				break
+			}
+		}
+		if num < 31 || num > math.MaxInt32 {
+			return 0, false
+		}
+	}
+	if p >= len(b) {
+		return 0, false
+	}
+	l := b[p]
+	p++
+	var length int64
+	switch {
+	case l < 0x80:
+		length = int64(l)
+	case l == 0x80, l == 0xff:
+		return 0, false
+	default:
+		k := int(l & 0x7f)
+		if k > 4 || p+k > len(b) {
+			return 0, false
+		}
+		for _, c := range b[p : p+k] {
+			length = length<<8 | int64(c)
+		}
+		p += k
+	}
+	// At most 4 length octets, so the sum stays far below int64 overflow.
+	total := int64(p) + length
+	if total > math.MaxInt {
+		return 0, false
+	}
+	return int(total), true
+}

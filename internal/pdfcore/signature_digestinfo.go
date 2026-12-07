@@ -1,0 +1,109 @@
+package pdfcore
+
+import (
+	"bytes"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/asn1"
+	"errors"
+	"fmt"
+	"math/big"
+)
+
+// digestNotRead starts every note for an rsa_sha1 digest algorithm that could
+// not be decoded.
+const digestNotRead = "digest algorithm not read: "
+
+// maxRSAModulusBits bounds the modulus used to decode an rsa_sha1 /Contents,
+// which bounds the cost of the modular exponentiation on a crafted
+// certificate.
+const maxRSAModulusBits = 16384
+
+// pkcs1Decode is one pkcs1DigestAlgorithm result.
+type pkcs1Decode struct {
+	oid   asn1.ObjectIdentifier
+	notes []string
+	err   error
+}
+
+// pkcs1DigestInfo is RFC 8017 DigestInfo.
+type pkcs1DigestInfo struct {
+	DigestAlgorithm cmsAlgID
+	Digest          []byte
+}
+
+// pkcs1DigestAlgorithm decodes an adbe.x509.rsa_sha1 /Contents (a DER OCTET
+// STRING holding a PKCS#1 v1.5 signature, then zero padding) with the public
+// key of cert and returns the DigestInfo algorithm OID. It reads the
+// algorithm only: the recovered digest is not compared with anything. notes
+// carries facts found on the way (non-zero bytes after the signature); err
+// says why the algorithm was not read.
+func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte) (oid asn1.ObjectIdentifier, notes []string, err error) {
+	var sig []byte
+	if len(contents) == 0 || contents[0] != asn1.TagOctetString {
+		return nil, nil, errors.New("/Contents is not a DER OCTET STRING")
+	}
+	rest, err := asn1.Unmarshal(contents, &sig)
+	if err != nil {
+		return nil, nil, errors.New("/Contents is not a DER OCTET STRING")
+	}
+	if nz := len(rest) - bytes.Count(rest, []byte{0}); nz > 0 {
+		notes = append(notes, fmt.Sprintf("%d non-zero bytes after the PKCS#1 signature at /Contents offset %d", nz, len(contents)-len(rest)))
+	}
+
+	pub, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok || pub == nil || pub.N == nil || pub.N.Sign() <= 0 {
+		return nil, notes, errors.New("/Cert[0] key is not RSA")
+	}
+	// Refuse an oversized modulus before any exponentiation.
+	if bits := pub.N.BitLen(); bits > maxRSAModulusBits {
+		return nil, notes, fmt.Errorf("/Cert[0] RSA modulus is %d bits, over the %d-bit limit", bits, maxRSAModulusBits)
+	}
+	if pub.E <= 0 {
+		return nil, notes, errors.New("/Cert[0] RSA exponent is not positive")
+	}
+	k := (pub.N.BitLen() + 7) / 8
+	if len(sig) != k {
+		return nil, notes, fmt.Errorf("signature is %d bytes, the modulus is %d", len(sig), k)
+	}
+	s := new(big.Int).SetBytes(sig)
+	if s.Cmp(pub.N) >= 0 {
+		return nil, notes, errors.New("signature value is not below the modulus")
+	}
+	em := make([]byte, k)
+	new(big.Int).Exp(s, big.NewInt(int64(pub.E)), pub.N).FillBytes(em)
+	oid, err = parsePKCS1DigestInfo(em)
+	return oid, notes, err
+}
+
+// parsePKCS1DigestInfo checks a PKCS#1 v1.5 type-1 encoded message (00 01, at
+// least 8 bytes of FF, 00, then a DER DigestInfo with nothing after it) and
+// returns the DigestInfo algorithm OID. The AlgorithmIdentifier parameters may
+// be NULL or absent.
+func parsePKCS1DigestInfo(em []byte) (asn1.ObjectIdentifier, error) {
+	if len(em) < 2 || em[0] != 0x00 || em[1] != 0x01 {
+		return nil, errors.New("not a PKCS#1 v1.5 type 1 block")
+	}
+	i := 2
+	for i < len(em) && em[i] == 0xFF {
+		i++
+	}
+	if i-2 < 8 {
+		return nil, fmt.Errorf("PKCS#1 padding is %d bytes of FF, fewer than 8", i-2)
+	}
+	if i >= len(em) || em[i] != 0x00 {
+		return nil, errors.New("PKCS#1 padding not followed by a zero byte")
+	}
+	var di pkcs1DigestInfo
+	rest, err := asn1.Unmarshal(em[i+1:], &di)
+	if err != nil {
+		return nil, fmt.Errorf("DigestInfo: %w", err)
+	}
+	if len(rest) > 0 {
+		return nil, fmt.Errorf("%d bytes after the DigestInfo", len(rest))
+	}
+	if len(di.DigestAlgorithm.Algorithm) == 0 {
+		return nil, errors.New("DigestInfo has no algorithm OID")
+	}
+	return di.DigestAlgorithm.Algorithm, nil
+}

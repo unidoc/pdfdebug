@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -670,6 +671,253 @@ func unsignedSigFieldPDFContent() []byte {
 	})
 }
 
+// sigFixtureLayoutPDF assembles objs, fills the /ByteRange placeholder around
+// the single /Contents hole and writes payload(signed bytes) into the hole,
+// whose unused digits stay "0" (zero padding). With cut, a payload longer than
+// the hole is cut to the hole size; otherwise it fails the test.
+func sigFixtureLayoutPDF(t *testing.T, objs []string, payload func(signed []byte) []byte, cut bool) []byte {
+	t.Helper()
+	file := sigFixtureAssemblePDF(objs)
+	ci := bytes.Index(file, []byte("/Contents <"))
+	if ci < 0 || bytes.Count(file, []byte("/Contents <")) != 1 {
+		t.Fatal("signature fixture: want exactly one /Contents placeholder")
+	}
+	holeStart := ci + len("/Contents ")
+	closeAt := bytes.IndexByte(file[holeStart:], '>')
+	hexCap := closeAt - 1
+	holeEnd := holeStart + closeAt + 1
+	br := fmt.Sprintf("[%010d %010d %010d %010d]", 0, holeStart, holeEnd, len(file)-holeEnd)
+	bi := bytes.Index(file, []byte("/ByteRange ["))
+	if bi < 0 {
+		t.Fatal("signature fixture: no /ByteRange placeholder")
+	}
+	copy(file[bi+len("/ByteRange "):], br)
+	signed := append(append([]byte{}, file[:holeStart]...), file[holeEnd:]...)
+	hx := hex.EncodeToString(payload(signed))
+	if len(hx) > hexCap {
+		if !cut {
+			t.Fatalf("signature fixture: payload of %d hex digits exceeds the %d-digit hole", len(hx), hexCap)
+		}
+		hx = hx[:hexCap]
+	}
+	copy(file[holeStart+1:], hx)
+	return file
+}
+
+// sigFixtureOneField is the one-field layout: 1 Catalog, 2 Pages, 3 Page, 4 a
+// merged signature field/widget /T (title) with /V 5 0 R, 5 sigDict.
+func sigFixtureOneField(title, sigDict string) []string {
+	return []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 3 >> >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>\nendobj\n",
+		"4 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /T (" + title + ") /Rect [0 0 0 0] /P 3 0 R /F 132 /V 5 0 R >>\nendobj\n",
+		"5 0 obj\n" + sigDict + "\nendobj\n",
+	}
+}
+
+// sigFixtureSigDict renders a signature dictionary with a fixed-width
+// /ByteRange placeholder, a zero-filled /Contents of hexCap hex digits and
+// extra entries after it.
+func sigFixtureSigDict(typ, subFilter string, hexCap int, extra string) string {
+	return "<< /Type /" + typ + " /Filter /Adobe.PPKLite /SubFilter /" + subFilter +
+		" /ByteRange [0000000000 0000000000 0000000000 0000000000]" +
+		" /Contents <" + strings.Repeat("0", hexCap) + "> " + extra + " >>"
+}
+
+// sigFixtureLiteral writes b as a PDF literal string escaped the way UniPDF
+// escapes (\n \r \t \b \f ( ) and backslash; other bytes raw) and fails the
+// test when b needed no escape, so the fixture always exercises unescaping.
+func sigFixtureLiteral(t *testing.T, b []byte) string {
+	t.Helper()
+	var sb strings.Builder
+	escapes := 0
+	sb.WriteByte('(')
+	for _, c := range b {
+		switch c {
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\t':
+			sb.WriteString(`\t`)
+		case '\b':
+			sb.WriteString(`\b`)
+		case '\f':
+			sb.WriteString(`\f`)
+		case '(', ')', '\\':
+			sb.WriteByte('\\')
+			sb.WriteByte(c)
+		default:
+			sb.WriteByte(c)
+			continue
+		}
+		escapes++
+	}
+	sb.WriteByte(')')
+	if escapes == 0 {
+		t.Fatal("signature fixture: literal /Cert string has no escape; rerun the generator")
+	}
+	return sb.String()
+}
+
+// rsaSHA1CertArrayPDFContent builds an adbe.x509.rsa_sha1 signature whose
+// /Cert is an array of two escaped literal strings (leaf, then CA) and whose
+// /Contents is the zero-padded DER OCTET STRING of a PKCS#1 v1.5 signature
+// with a SHA-256 DigestInfo over the ByteRange bytes.
+func rsaSHA1CertArrayPDFContent(t *testing.T) []byte {
+	t.Helper()
+	caDER, leafDER, _, leafKey := sigFixturePKI(t)
+	cert := "[" + sigFixtureLiteral(t, leafDER) + " " + sigFixtureLiteral(t, caDER) + "]"
+	sig := sigFixtureSigDict("Sig", "adbe.x509.rsa_sha1", 1024, "/M (D:20261021120000+00'00') /Cert "+cert)
+	return sigFixtureLayoutPDF(t, sigFixtureOneField("Sig1", sig), func(signed []byte) []byte {
+		digest := sha256.Sum256(signed)
+		s, err := rsa.SignPKCS1v15(rand.Reader, leafKey, crypto.SHA256, digest[:])
+		if err != nil {
+			t.Fatalf("signature fixture: PKCS#1 sign: %v", err)
+		}
+		der, err := asn1.Marshal(s)
+		if err != nil {
+			t.Fatalf("signature fixture: OCTET STRING marshal: %v", err)
+		}
+		return der
+	}, false)
+}
+
+// Constants of the document-timestamp fixtures.
+const (
+	sigFixtureTSGenTime   = "20261026081530.5Z"
+	sigFixtureTSTruncated = 1024 // /Contents bytes reserved in the truncated fixture
+)
+
+var (
+	sigFixtureOIDSHA512     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
+	sigFixtureOIDTSTInfo    = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 4}
+	sigFixtureOIDTSPolicy   = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}
+	sigFixtureOIDAttrCT     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 3}
+	sigFixtureOIDAttrDigest = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 4}
+)
+
+// sigFixtureTLV encodes one definite-length DER element with a one-byte tag.
+func sigFixtureTLV(tag byte, parts ...[]byte) []byte {
+	content := bytes.Join(parts, nil)
+	n := len(content)
+	out := []byte{tag}
+	switch {
+	case n < 0x80:
+		out = append(out, byte(n))
+	case n < 0x100:
+		out = append(out, 0x81, byte(n))
+	case n < 0x10000:
+		out = append(out, 0x82, byte(n>>8), byte(n))
+	default:
+		out = append(out, 0x83, byte(n>>16), byte(n>>8), byte(n))
+	}
+	return append(out, content...)
+}
+
+// sigFixtureMarshal is asn1.Marshal that fails the test on error.
+func sigFixtureMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := asn1.Marshal(v)
+	if err != nil {
+		t.Fatalf("signature fixture: asn1.Marshal: %v", err)
+	}
+	return b
+}
+
+// sigFixtureTimestampToken builds an RFC 3161 token over signed: a
+// ContentInfo(SignedData) with eContentType id-ct-TSTInfo, a TSTInfo with a
+// SHA-256 messageImprint, genTime sigFixtureTSGenTime and tsa directoryName
+// "CN=pdfdebug Test TSA,O=UniDoc Test", and one SHA-512 SignerInfo with
+// contentType and messageDigest signed attributes, RSA-signed by the TSA
+// certificate.
+func sigFixtureTimestampToken(t *testing.T, signed []byte) []byte {
+	t.Helper()
+	tsaName := pkix.Name{CommonName: "pdfdebug Test TSA", Organization: []string{"UniDoc Test"}}
+	caDER, tsaDER, tsaCert, tsaKey := sigFixturePKIWith(t, func(leaf *x509.Certificate) {
+		leaf.Subject = tsaName
+		leaf.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping}
+	})
+	algID := func(oid asn1.ObjectIdentifier) []byte {
+		return sigFixtureTLV(0x30, sigFixtureMarshal(t, oid), []byte{0x05, 0x00})
+	}
+	imprint := sha256.Sum256(signed)
+	tst := sigFixtureTLV(0x30,
+		sigFixtureMarshal(t, 1),
+		sigFixtureMarshal(t, sigFixtureOIDTSPolicy),
+		sigFixtureTLV(0x30, algID(sigFixtureOIDSHA256), sigFixtureTLV(0x04, imprint[:])),
+		sigFixtureMarshal(t, big.NewInt(4242)),
+		sigFixtureTLV(0x18, []byte(sigFixtureTSGenTime)),
+		sigFixtureTLV(0x30, sigFixtureMarshal(t, 1)), // accuracy { seconds 1 }
+		sigFixtureMarshal(t, big.NewInt(77)),         // nonce
+		sigFixtureTLV(0xA0, sigFixtureTLV(0xA4, sigFixtureMarshal(t, tsaName.ToRDNSequence()))),
+	)
+	md := sha512.Sum512(tst)
+	attrs := bytes.Join([][]byte{
+		sigFixtureTLV(0x30, sigFixtureMarshal(t, sigFixtureOIDAttrCT), sigFixtureTLV(0x31, sigFixtureMarshal(t, sigFixtureOIDTSTInfo))),
+		sigFixtureTLV(0x30, sigFixtureMarshal(t, sigFixtureOIDAttrDigest), sigFixtureTLV(0x31, sigFixtureTLV(0x04, md[:]))),
+	}, nil)
+	// The signature covers the signed attributes re-tagged as a SET.
+	attrDigest := sha512.Sum512(sigFixtureTLV(0x31, attrs))
+	sigVal, err := rsa.SignPKCS1v15(rand.Reader, tsaKey, crypto.SHA512, attrDigest[:])
+	if err != nil {
+		t.Fatalf("signature fixture: token sign: %v", err)
+	}
+	signerInfo := sigFixtureTLV(0x30,
+		sigFixtureMarshal(t, 1),
+		sigFixtureTLV(0x30, tsaCert.RawIssuer, sigFixtureMarshal(t, tsaCert.SerialNumber)),
+		algID(sigFixtureOIDSHA512),
+		sigFixtureTLV(0xA0, attrs),
+		algID(sigFixtureOIDRSA),
+		sigFixtureTLV(0x04, sigVal),
+	)
+	sd := sigFixtureTLV(0x30,
+		sigFixtureMarshal(t, 3),
+		sigFixtureTLV(0x31, algID(sigFixtureOIDSHA512)),
+		sigFixtureTLV(0x30, sigFixtureMarshal(t, sigFixtureOIDTSTInfo), sigFixtureTLV(0xA0, sigFixtureTLV(0x04, tst))),
+		sigFixtureTLV(0xA0, tsaDER, caDER),
+		sigFixtureTLV(0x31, signerInfo),
+	)
+	return sigFixtureTLV(0x30, sigFixtureMarshal(t, sigFixtureOIDSignedData), sigFixtureTLV(0xA0, sd))
+}
+
+// docTimestampPDFContent builds one ETSI.RFC3161 document timestamp. With
+// truncated, /Contents is reserved at sigFixtureTSTruncated bytes and the
+// token is cut to that size; the token must then be longer and start with a
+// 30 82 long-form header, so a test reads the declared length from the file.
+func docTimestampPDFContent(t *testing.T, truncated bool) []byte {
+	t.Helper()
+	hexCap := 12288
+	if truncated {
+		hexCap = 2 * sigFixtureTSTruncated
+	}
+	sig := sigFixtureSigDict("DocTimeStamp", "ETSI.RFC3161", hexCap, "")
+	return sigFixtureLayoutPDF(t, sigFixtureOneField("Timestamp1", sig), func(signed []byte) []byte {
+		tok := sigFixtureTimestampToken(t, signed)
+		if truncated && (len(tok) <= sigFixtureTSTruncated || tok[0] != 0x30 || tok[1] != 0x82) {
+			t.Fatalf("signature fixture: token of %d bytes starting % X is not a 30 82 element longer than %d bytes",
+				len(tok), tok[:2], sigFixtureTSTruncated)
+		}
+		return tok
+	}, truncated)
+}
+
+// repeatedRefsPDFContent builds a detached CMS signature on a merged
+// field/widget whose ref is listed twice in /AcroForm /Fields and twice in the
+// page /Annots.
+func repeatedRefsPDFContent(t *testing.T) []byte {
+	t.Helper()
+	sig := sigFixtureSigDict("Sig", "adbe.pkcs7.detached", sigFixtureContentsHexCap, "/M (D:20261026120000+00'00')")
+	return sigFixtureLayoutPDF(t, []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 4 0 R] /SigFlags 3 >> >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 4 0 R] >>\nendobj\n",
+		"4 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approval) /Rect [0 0 0 0] /P 3 0 R /F 132 /V 5 0 R >>\nendobj\n",
+		"5 0 obj\n" + sig + "\nendobj\n",
+	}, func(signed []byte) []byte { return sigFixtureDetachedDER(t, signed) }, false)
+}
+
 // --- structural-compliance fixtures --------------------------------------
 //
 // Programmatic negative fixtures (non-embedded font, device color without
@@ -1155,31 +1403,41 @@ func TestGenerateFixtures(t *testing.T) {
 	// indefinite-length detached shape, that shape with a malformed final
 	// end-of-contents, and that shape with non-zero bytes after the CMS), and
 	// a DER detached signature whose leaf carries key usage, EKU, CRL DP and
-	// AIA extensions.
-	// Each must parse through pdfcpu's default validation.
+	// AIA extensions; an adbe.x509.rsa_sha1 signature with an escaped literal
+	// /Cert array, a document timestamp and its truncated twin, and a CMS
+	// signature whose field ref repeats in /Fields and /Annots.
+	// Each must parse through pdfcpu's default validation, except a parseOnly
+	// fixture, which pdfcpu's validator refuses on purpose (a duplicate form
+	// field node) and which must parse without validation, as pdfdebug opens
+	// files.
 	sigFixtures := []struct {
-		name    string
-		content func(t *testing.T) []byte
+		name      string
+		content   func(t *testing.T) []byte
+		parseOnly bool
 	}{
-		{"signed.pdf", func(t *testing.T) []byte { return signedPDFContent(t, sigFixtureOpt{}) }},
-		{"signed-notcovers.pdf", func(t *testing.T) []byte { return signedPDFContent(t, sigFixtureOpt{shortfall: 100}) }},
-		{"signed-badcontents.pdf", func(t *testing.T) []byte { return signedPDFContent(t, sigFixtureOpt{corrupt: true}) }},
-		{"unsigned-sig-field.pdf", func(t *testing.T) []byte { return unsignedSigFieldPDFContent() }},
+		{"signed.pdf", func(t *testing.T) []byte { return signedPDFContent(t, sigFixtureOpt{}) }, false},
+		{"signed-notcovers.pdf", func(t *testing.T) []byte { return signedPDFContent(t, sigFixtureOpt{shortfall: 100}) }, false},
+		{"signed-badcontents.pdf", func(t *testing.T) []byte { return signedPDFContent(t, sigFixtureOpt{corrupt: true}) }, false},
+		{"unsigned-sig-field.pdf", func(t *testing.T) []byte { return unsignedSigFieldPDFContent() }, false},
 		{"signed-ber.pdf", func(t *testing.T) []byte {
 			return signedPDFContent(t, sigFixtureOpt{subFilter: "adbe.pkcs7.sha1", cms: sigFixtureOpenSSLStreamed})
-		}},
+		}, false},
 		{"signed-ber-detached.pdf", func(t *testing.T) []byte {
 			return signedPDFContent(t, sigFixtureOpt{cms: sigFixtureDetachedBER})
-		}},
+		}, false},
 		{"signed-ber-badeoc.pdf", func(t *testing.T) []byte {
 			return signedPDFContent(t, sigFixtureOpt{cms: sigFixtureDetachedBadEOC})
-		}},
+		}, false},
 		{"signed-ber-trailing.pdf", func(t *testing.T) []byte {
 			return signedPDFContent(t, sigFixtureOpt{cms: sigFixtureDetachedBERTrailing})
-		}},
+		}, false},
 		{"signed-cert-extensions.pdf", func(t *testing.T) []byte {
 			return signedPDFContent(t, sigFixtureOpt{cms: sigFixtureDetachedCertExtensions})
-		}},
+		}, false},
+		{"signed-rsa-sha1-cert-array.pdf", rsaSHA1CertArrayPDFContent, false},
+		{"signed-doc-timestamp.pdf", func(t *testing.T) []byte { return docTimestampPDFContent(t, false) }, false},
+		{"signed-doc-timestamp-truncated.pdf", func(t *testing.T) []byte { return docTimestampPDFContent(t, true) }, false},
+		{"signed-repeated-refs.pdf", repeatedRefsPDFContent, true},
 	}
 	for _, fx := range sigFixtures {
 		t.Run(fx.name, func(t *testing.T) {
@@ -1189,7 +1447,17 @@ func TestGenerateFixtures(t *testing.T) {
 			if err := os.WriteFile(fx.name, fx.content(t), 0644); err != nil {
 				t.Fatalf("failed to create %s: %v", fx.name, err)
 			}
-			ctx, err := pdfcpu_api.ReadContextFile(context.Background(), fx.name)
+			var ctx *pdfcpu_model.Context
+			var err error
+			if fx.parseOnly {
+				var f *os.File
+				if f, err = os.Open(fx.name); err == nil {
+					ctx, err = pdfcpu_api.ReadContext(context.Background(), f, pdfcpu_model.NewStatelessConfiguration())
+					f.Close()
+				}
+			} else {
+				ctx, err = pdfcpu_api.ReadContextFile(context.Background(), fx.name)
+			}
 			if err != nil {
 				os.Remove(fx.name)
 				t.Fatalf("%s is not valid according to pdfcpu: %v", fx.name, err)

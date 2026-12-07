@@ -66,6 +66,33 @@ export interface SignatureEntryData {
   cmsEncoding?: string;
   /** Non-zero bytes after the CMS in /Contents; absent when there are none. */
   cmsTrailingBytes?: { offset: number; count: number } | null;
+  /** "N G R" of the field object; empty when the field is a direct object. */
+  fieldRef?: string;
+  /** Refs of this field or its widgets listed more than once in one array. */
+  repeatedRefs?: SignatureRepeatedRef[] | null;
+  /** Repeated refs past the per-field cap that are not listed. */
+  repeatedRefsOmitted?: number;
+  /** Decoded /Contents byte count, padding included. */
+  contentsLength?: number | null;
+  /** Header plus declared content length of the first CMS element in /Contents. */
+  cmsDeclaredLength?: number | null;
+  /** TSTInfo facts of a document timestamp. */
+  timestamp?: SignatureTimestampInfo | null;
+}
+
+/** One ref listed more than once in one array, mirroring `pdfcore.RepeatedRef`. */
+export interface SignatureRepeatedRef {
+  ref: string;
+  in: string;
+  count: number;
+}
+
+/** TSTInfo facts of a document timestamp, mirroring `pdfcore.TimestampInfo`. */
+export interface SignatureTimestampInfo {
+  messageImprintAlgorithm?: string;
+  genTimeRaw?: string;
+  genTime?: string;
+  tsa?: string;
 }
 
 /** Props for {@link SignaturesView}. */
@@ -104,10 +131,16 @@ function countPhrase(n: number, rest: string): string {
   return `${n} signature${n === 1 ? '' : 's'} ${rest}`;
 }
 
+/** Formats one repeated ref as the CLI prints it. */
+function repeatedRefText(r: SignatureRepeatedRef): string {
+  return `${r.ref} appears ${r.count} times in ${r.in}`;
+}
+
 /**
  * Summarizes the problems in a signature list for the tab marker. Error tone
  * when any entry has a decompose or coverage error; warning tone when none
- * does but any has non-zero trailing bytes after the CMS; null when clean.
+ * does but any has non-zero trailing bytes after the CMS or a repeated ref;
+ * null when clean.
  */
 export function signaturesIssue(list: SignatureEntryData[]): SignaturesIssue | null {
   const decompose = list.filter((s) => s.decomposeError).length;
@@ -118,11 +151,16 @@ export function signaturesIssue(list: SignatureEntryData[]): SignaturesIssue | n
     if (coverage > 0) parts.push(countPhrase(coverage, 'could not be checked for ByteRange coverage'));
     return { tone: 'error', title: parts.join('; ') };
   }
+  const parts: string[] = [];
   const trailing = list.filter((s) => s.cmsTrailingBytes).length;
   if (trailing > 0) {
-    return { tone: 'warning', title: countPhrase(trailing, trailing === 1 ? 'has non-zero bytes after the CMS' : 'have non-zero bytes after the CMS') };
+    parts.push(countPhrase(trailing, trailing === 1 ? 'has non-zero bytes after the CMS' : 'have non-zero bytes after the CMS'));
   }
-  return null;
+  const repeated = list.filter((s) => (s.repeatedRefs ?? []).length > 0).length;
+  if (repeated > 0) {
+    parts.push(`${repeated} signature field${repeated === 1 ? '' : 's'} with a ref listed more than once`);
+  }
+  return parts.length > 0 ? { tone: 'warning', title: parts.join('; ') } : null;
 }
 
 /** UI text for a hole that could not be read from disk. */
@@ -289,6 +327,11 @@ function SignatureCard({
     notes.find((n) => n.toLowerCase().includes('trust not verified')) ??
     'trust not verified - structural decomposition only';
   const otherNotes = notes.filter((n) => !n.toLowerCase().includes('trust not verified'));
+  const repeatedRefs = entry.repeatedRefs ?? [];
+  const repeatedOmitted = typeof entry.repeatedRefsOmitted === 'number' ? entry.repeatedRefsOmitted : 0;
+  const ts = entry.timestamp ?? null;
+  const contentsLength = typeof entry.contentsLength === 'number' ? entry.contentsLength : null;
+  const declaredLength = typeof entry.cmsDeclaredLength === 'number' ? entry.cmsDeclaredLength : null;
 
   return (
     <div
@@ -302,17 +345,27 @@ function SignatureCard({
         </span>
       </div>
 
-      {!entry.signed && (
-        <div className="text-text-muted" data-testid="signature-unsigned-note">
-          unsigned placeholder field (no /V signature value)
-        </div>
-      )}
-
       {entry.signed && (entry.decomposeError || entry.coverageError) && (
         <ProblemCallout tone="error" testid="signature-problem" className="mb-2">
           {entry.decomposeError && <div>Could not decompose this signature: {entry.decomposeError}</div>}
           {entry.coverageError && <div>Could not check ByteRange coverage: {entry.coverageError}</div>}
         </ProblemCallout>
+      )}
+
+      <dl className="mb-0.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <Row label="Field ref" value={entry.fieldRef || '(direct)'} testid="signature-field-ref" />
+        {repeatedRefs.map((r, i) => (
+          <Row key={i} label="Repeated ref" value={repeatedRefText(r)} testid="signature-repeated-ref" tone="warning" />
+        ))}
+        {repeatedOmitted > 0 && (
+          <Row label="Repeated ref" value={`${repeatedOmitted} more not listed`} testid="signature-repeated-ref-omitted" tone="warning" />
+        )}
+      </dl>
+
+      {!entry.signed && (
+        <div className="text-text-muted" data-testid="signature-unsigned-note">
+          unsigned placeholder field (no /V signature value)
+        </div>
       )}
 
       {entry.signed && (
@@ -331,7 +384,12 @@ function SignatureCard({
           {!entry.signer && !entry.decomposeError && (
             <Row label="Signer" value="(not identified)" />
           )}
-          {entry.digestAlgorithm && <Row label="Digest algorithm" value={entry.digestAlgorithm} />}
+          {entry.digestAlgorithm && (
+            <Row
+              label={entry.type === 'document-timestamp' ? 'SignerInfo digest' : 'Digest algorithm'}
+              value={entry.digestAlgorithm}
+            />
+          )}
           {entry.signatureAlgorithm && (
             <Row label="Signature algorithm" value={entry.signatureAlgorithm} />
           )}
@@ -348,6 +406,28 @@ function SignatureCard({
               value={`${entry.cmsTrailingBytes.count} ${entry.cmsTrailingBytes.count === 1 ? 'byte' : 'bytes'} after the CMS at offset ${entry.cmsTrailingBytes.offset} ${entry.cmsTrailingBytes.count === 1 ? 'contains' : 'contain'} non-zero data`}
               testid="signature-cms-trailing-bytes"
               tone="warning"
+            />
+          )}
+          {ts && (
+            <>
+              <Row label="Imprint algorithm" value={ts.messageImprintAlgorithm ?? ''} testid="signature-imprint-algorithm" />
+              <Row
+                label="Timestamp time"
+                value={ts.genTime ? `${ts.genTime} (raw ${ts.genTimeRaw ?? ''})` : (ts.genTimeRaw ?? '')}
+                testid="signature-gen-time"
+              />
+              {ts.tsa && <Row label="TSA" value={ts.tsa} testid="signature-tsa" />}
+            </>
+          )}
+          {contentsLength !== null && (
+            <Row label="/Contents length" value={`${contentsLength} bytes`} testid="signature-contents-length" />
+          )}
+          {declaredLength !== null && (
+            <Row
+              label="CMS declared length"
+              value={`${declaredLength} bytes`}
+              testid="signature-cms-declared-length"
+              tone={contentsLength !== null && declaredLength > contentsLength ? 'warning' : undefined}
             />
           )}
           <Row label="SubFilter" value={entry.subFilter || '-'} />

@@ -102,7 +102,7 @@ Each description links to the command's section on its reference page.
 | `dump embedded` | [Embedded/associated files; extracts one's bytes to stdout](cli/document-data.md#dump-embedded) | `--ref`/`--name` |
 | `dump metadata` | [The `/Info` dictionary fields and the XMP packet](cli/document-data.md#dump-metadata) | - |
 | `dump encryption` | [The `/Encrypt` dictionary, the decoded permissions and which password opened the file](cli/document-data.md#dump-encryption) | - |
-| `dump signatures` | [Digital-signature decomposition (signer, chain with key usage and CRL/OCSP URLs, ByteRange coverage; no trust verdict)](cli/document-data.md#dump-signatures) | `--export-cms`, `--export-certs`, `--field` |
+| `dump signatures` | [Digital-signature decomposition (signer, chain with key usage and CRL/OCSP URLs, field refs, /Contents lengths, timestamp TSTInfo, ByteRange coverage; no trust verdict)](cli/document-data.md#dump-signatures) | `--export-cms`, `--export-certs`, `--field` |
 | `validate` | [A named subset of structural checks per profile, listed on every run](cli/validate-and-diff.md#validate) | `--profile` |
 | `diff` | [Path-aligned structural diff of two PDFs](cli/validate-and-diff.md#diff) | `--full` |
 

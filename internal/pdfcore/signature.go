@@ -2,6 +2,7 @@ package pdfcore
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
@@ -64,6 +65,16 @@ type SignatureField struct {
 	SignatureNodeID string `json:"signatureNodeId"`
 	// FieldNodeID is the obj:G:N tree-node id of the field object itself.
 	FieldNodeID string `json:"fieldNodeId"`
+	// FieldRef is the "N G R" ref of the field object; empty when the field
+	// is a direct object.
+	FieldRef string `json:"fieldRef"`
+	// RepeatedRefs lists each ref of this field or its widgets that appears
+	// more than once in one array (/AcroForm /Fields, a /Kids array or a page
+	// /Annots); nil when none does. At most 32 entries per field.
+	RepeatedRefs []RepeatedRef `json:"repeatedRefs,omitempty"`
+	// RepeatedRefsOmitted counts the repeated refs past the cap on
+	// RepeatedRefs that are not listed; 0 when none.
+	RepeatedRefsOmitted int `json:"repeatedRefsOmitted,omitempty"`
 	// SubFilter is the raw /SubFilter name (e.g. adbe.pkcs7.detached).
 	SubFilter string `json:"subFilter"`
 	// Type is "signature", or "document-timestamp" for ETSI.RFC3161 tokens.
@@ -80,7 +91,9 @@ type SignatureField struct {
 	Location string `json:"location"`
 	// ContactInfo is the /ContactInfo entry when present.
 	ContactInfo string `json:"contactInfo"`
-	// DigestAlgorithm is read from SignerInfo (never guessed).
+	// DigestAlgorithm is read from the CMS SignerInfo, or from the PKCS#1
+	// DigestInfo for adbe.x509.rsa_sha1 (never guessed). On a document
+	// timestamp it is the SignerInfo digest, not the TSTInfo imprint.
 	DigestAlgorithm string `json:"digestAlgorithm"`
 	// SignatureAlgorithm is read from SignerInfo (never guessed).
 	SignatureAlgorithm string `json:"signatureAlgorithm"`
@@ -123,6 +136,30 @@ type SignatureField struct {
 	// /Contents, where only zero padding is expected; nil otherwise. The CMS
 	// is decomposed regardless.
 	CMSTrailingBytes *CMSTrailingBytes `json:"cmsTrailingBytes,omitempty"`
+	// ContentsLength is the decoded /Contents byte count, padding included,
+	// for a CMS or adbe.x509.rsa_sha1 SubFilter; nil when /Contents is
+	// unreadable or the SubFilter is not decomposed.
+	ContentsLength *int `json:"contentsLength,omitempty"`
+	// CMSDeclaredLength is the header size plus the declared content length
+	// of the first element in /Contents, for CMS SubFilters only; nil for an
+	// indefinite length or a header that does not read.
+	CMSDeclaredLength *int `json:"cmsDeclaredLength,omitempty"`
+	// Timestamp holds the TSTInfo facts of an ETSI.RFC3161 document
+	// timestamp; nil for other types or when the TSTInfo was not read.
+	Timestamp *TimestampInfo `json:"timestamp,omitempty"`
+}
+
+// RepeatedRef is one object ref listed more than once in one array.
+type RepeatedRef struct {
+	// Ref is the "N G R" ref that repeats.
+	Ref string `json:"ref"`
+	// In names the array: "/AcroForm /Fields", "/Kids of N G R" (or "/Kids of
+	// a direct field") or "/Annots of page N" (1-based, as dump pages numbers
+	// pages). A /Annots array shared by several pages is reported once, as
+	// "/Annots of page N (shared by K pages)" with N its first page.
+	In string `json:"in"`
+	// Count is the number of times Ref appears in the array.
+	Count int `json:"count"`
 }
 
 // CMSTrailingBytes locates non-zero bytes after the CMS element in a
@@ -219,10 +256,18 @@ func (ins *Inspector) GetSignatureBytes(tabID string) (*SignatureList, []Signatu
 	return list, sink, nil
 }
 
-// holeRead carries the first refused hole read of one GetSignatures walk, so
-// later signatures skip the read and carry the same note.
-type holeRead struct {
+// sigWalk is the state of one GetSignatures walk.
+type sigWalk struct {
+	// refused is the first refused hole read, so later signatures skip the
+	// read and carry the same note.
 	refused error
+	// kidArrays holds the object numbers of the indirect /Fields and /Kids
+	// arrays already expanded, each mapped to whether it holds a child field.
+	kidArrays map[int]bool
+	// digests caches rsa_sha1 DigestInfo decodes by signer certificate and
+	// /Contents, so many fields sharing one signature pay for one
+	// exponentiation.
+	digests map[[sha256.Size]byte]pkcs1Decode
 }
 
 // collectSignatures walks /AcroForm /Fields in document order. When sink is
@@ -238,10 +283,19 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 	if acro == nil {
 		return sigs
 	}
-	hr := &holeRead{}
+	hr := &sigWalk{kidArrays: map[int]bool{}, digests: map[[sha256.Size]byte]pkcs1Decode{}}
 	seen := map[int]bool{}
-	for _, elem := range dereferenceArray(doc, acro["Fields"]) {
-		walkSignatureField(doc, hr, elem, "", "", 0, seen, &sigs, sink)
+	fields := dereferenceArray(doc, acro["Fields"])
+	if ref, ok := acro["Fields"].(pdfcpu_types.IndirectRef); ok && fields != nil {
+		hr.kidArrays[ref.ObjectNumber.Value()] = holdsChildField(doc, fields)
+	}
+	var places []fieldPlace
+	var parents []fieldParent
+	for _, elem := range fields {
+		walkSignatureField(doc, hr, elem, "", "", 0, seen, &sigs, &places, &parents, sink)
+	}
+	if len(sigs) > 0 {
+		countRepeatedRefs(doc, fields, parents, sigs, places)
 	}
 	return sigs
 }
@@ -249,22 +303,28 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 // walkSignatureField recurses one field-tree node. /FT is inheritable via the
 // kid walk (inheritedFT); a kid carrying its own /T is a child FIELD to
 // recurse into, while /T-less kids are widget annotations of THIS field.
-// Terminal fields whose effective /FT is Sig are appended to out, and, when
-// sink is non-nil, their export bytes to sink at the same index. seen holds
-// the object numbers of the fields already walked: a field reached a second
-// time, through a /Kids cycle or a repeated reference, is skipped, so a
-// crafted field tree cannot make the walk loop or grow exponentially.
-func walkSignatureField(doc *DocumentState, hr *holeRead, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, seen map[int]bool, out *[]SignatureField, sink *[]SignatureBytes) {
+// Terminal fields whose effective /FT is Sig are appended to out, where they
+// are referenced to places, and, when sink is non-nil, their export bytes to
+// sink, all at the same index. Every walked field that has child fields is
+// added to parents with its /Kids. seen holds the object numbers of the
+// fields already walked and hr.kidArrays those of the indirect /Kids arrays
+// already expanded: a field or array reached a second time, through a /Kids
+// cycle or a repeated reference, is not walked again, so a crafted field tree
+// cannot make the walk loop or grow exponentially.
+func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, seen map[int]bool, out *[]SignatureField, places *[]fieldPlace, parents *[]fieldParent, sink *[]SignatureBytes) {
 	if depth > maxNodeIDDepth {
 		return
 	}
-	fieldNodeID := ""
+	fieldNodeID, fieldRef := "", ""
+	var place fieldPlace
 	if ref, ok := obj.(pdfcpu_types.IndirectRef); ok {
 		if seen[ref.ObjectNumber.Value()] {
 			return
 		}
 		seen[ref.ObjectNumber.Value()] = true
 		fieldNodeID = nodeIDFromRef(ref)
+		fieldRef = refString(ref)
+		place.ref = &ref
 	}
 	d := asDict(dereference(doc, obj))
 	if d == nil {
@@ -285,34 +345,68 @@ func walkSignatureField(doc *DocumentState, hr *holeRead, obj pdfcpu_types.Objec
 	}
 
 	recursed := false
-	for _, kid := range dereferenceArray(doc, d["Kids"]) {
+	// An indirect /Kids array is expanded once: direct child fields carry no
+	// ref for seen, so a shared array would otherwise be walked again per
+	// parent, doubling at each level. A field whose array was already
+	// expanded is a parent field, and is not listed, when that array holds a
+	// child field.
+	var kids pdfcpu_types.Array
+	if ref, ok := d["Kids"].(pdfcpu_types.IndirectRef); !ok {
+		kids = dereferenceArray(doc, d["Kids"])
+	} else if hasChild, done := hr.kidArrays[ref.ObjectNumber.Value()]; done {
+		recursed = hasChild
+	} else if kids = dereferenceArray(doc, d["Kids"]); kids != nil {
+		hr.kidArrays[ref.ObjectNumber.Value()] = holdsChildField(doc, kids)
+	}
+	for _, kid := range kids {
 		kd := asDict(dereference(doc, kid))
 		if kd == nil {
 			continue
 		}
 		if _, hasT := kd["T"]; hasT {
-			walkSignatureField(doc, hr, kid, name, ft, depth+1, seen, out, sink)
+			walkSignatureField(doc, hr, kid, name, ft, depth+1, seen, out, places, parents, sink)
 			recursed = true
+		} else if ref, ok := kid.(pdfcpu_types.IndirectRef); ok {
+			place.widgets = append(place.widgets, ref)
 		}
+	}
+	if recursed {
+		*parents = append(*parents, fieldParent{ref: fieldRef, kids: kids})
 	}
 	if recursed || ft != "Sig" {
 		return
 	}
+	place.kids = kids
 	var sb *SignatureBytes
 	if sink != nil {
 		sb = &SignatureBytes{}
 	}
-	*out = append(*out, buildSignatureField(doc, hr, d, name, fieldNodeID, sb))
+	f := buildSignatureField(doc, hr, d, name, fieldNodeID, sb)
+	f.FieldRef = fieldRef
+	*out = append(*out, f)
+	*places = append(*places, place)
 	if sink != nil {
 		*sink = append(*sink, *sb)
 	}
+}
+
+// holdsChildField reports whether any element of kids is a dict with /T.
+func holdsChildField(doc *DocumentState, kids pdfcpu_types.Array) bool {
+	for _, kid := range kids {
+		if kd := asDict(dereference(doc, kid)); kd != nil {
+			if _, ok := kd["T"]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // buildSignatureField distills one terminal signature field into its
 // structural facts: /V resolution, dictionary entries, coverage measurement,
 // and per-SubFilter decomposition routing. sb, when non-nil, receives the
 // field's export bytes.
-func buildSignatureField(doc *DocumentState, hr *holeRead, field pdfcpu_types.Dict, name, fieldNodeID string, sb *SignatureBytes) SignatureField {
+func buildSignatureField(doc *DocumentState, hr *sigWalk, field pdfcpu_types.Dict, name, fieldNodeID string, sb *SignatureBytes) SignatureField {
 	f := SignatureField{
 		FieldName:    name,
 		FieldNodeID:  fieldNodeID,
@@ -366,14 +460,14 @@ func buildSignatureField(doc *DocumentState, hr *holeRead, field pdfcpu_types.Di
 	switch {
 	case IsCMSSubFilter(f.SubFilter):
 		if f.SubFilter == "ETSI.RFC3161" {
-			// The token's own time lives in TSTInfo (out of scope); /M is
-			// normally absent. Certs/algorithms still decompose as CMS.
+			// /M is normally absent: the token's own time, imprint algorithm
+			// and TSA are read from the TSTInfo inside the CMS.
 			f.Type = "document-timestamp"
 		}
 		decomposeCMS(doc, sig, &f, sb)
 	case f.SubFilter == "adbe.x509.rsa_sha1":
 		// /Contents is PKCS#1, NOT CMS: the chain lives in the /Cert entry.
-		decomposeCertEntry(doc, sig, &f, sb)
+		decomposeCertEntry(doc, hr, sig, &f, sb)
 	default:
 		f.Notes = append(f.Notes, "subFilter not decomposed")
 	}
@@ -475,6 +569,14 @@ func decomposeCMS(doc *DocumentState, sig pdfcpu_types.Dict, f *SignatureField, 
 		f.DecomposeError = "/Contents unreadable: " + err.Error()
 		return
 	}
+	contentsLen := len(raw)
+	f.ContentsLength = &contentsLen
+	if declared, ok := declaredElementLength(raw); ok {
+		f.CMSDeclaredLength = &declared
+		if declared > contentsLen {
+			f.Notes = append(f.Notes, fmt.Sprintf("CMS declares %d bytes but /Contents holds %d; the CMS is cut short", declared, contentsLen))
+		}
+	}
 	res, err := parseCMSSignedData(raw)
 	if sb != nil {
 		// A delimited payload is exported even when it is not a SignedData.
@@ -500,6 +602,9 @@ func decomposeCMS(doc *DocumentState, sig pdfcpu_types.Dict, f *SignatureField, 
 		return
 	}
 	sd := res.sd
+	if f.Type == "document-timestamp" {
+		readTimestamp(sd.EncapContentInfo, f)
+	}
 
 	certs, err := x509.ParseCertificates(sd.Certificates.Bytes)
 	if err != nil {
@@ -612,51 +717,109 @@ func matchSignerCert(si cmsSignerInfo, certs []*x509.Certificate) *x509.Certific
 	return nil
 }
 
+// maxCertElementNotes caps the per-element notes for unreadable /Cert array
+// elements; the rest are counted in one note.
+const maxCertElementNotes = 16
+
 // decomposeCertEntry reads the certificate chain from the signature dict's
 // /Cert entry (a hex/literal string or an array of them) for the non-CMS
-// adbe.x509.rsa_sha1 SubFilter. Per ISO 32000 the first element is the signing
-// certificate; the labeled note records the provenance. sb, when non-nil,
-// receives each readable certificate's bytes.
-func decomposeCertEntry(doc *DocumentState, sig pdfcpu_types.Dict, f *SignatureField, sb *SignatureBytes) {
+// adbe.x509.rsa_sha1 SubFilter, then the digest algorithm from the PKCS#1
+// DigestInfo in /Contents. Per ISO 32000-1 Table 252 /Cert[0] is the signing
+// certificate: when it does not read, the signer stays unidentified and no
+// other element stands in. An unreadable array element gets a note. sb, when
+// non-nil, receives each readable certificate's bytes.
+func decomposeCertEntry(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, f *SignatureField, sb *SignatureBytes) {
 	f.Notes = append(f.Notes, "subFilter not CMS - certs read from /Cert")
+	contents, contentsErr := pdfStringBytes(doc, sig["Contents"])
+	if contentsErr == nil {
+		n := len(contents)
+		f.ContentsLength = &n
+	}
 
 	certObj := dereference(doc, sig["Cert"])
-	var blobs []pdfcpu_types.Object
-	if arr, ok := certObj.(pdfcpu_types.Array); ok {
-		blobs = arr
-	} else if certObj != nil {
+	arr, isArray := certObj.(pdfcpu_types.Array)
+	blobs := []pdfcpu_types.Object(arr)
+	if !isArray && certObj != nil {
 		blobs = []pdfcpu_types.Object{certObj}
 	}
-	for _, b := range blobs {
-		der, err := pdfStringBytes(doc, b)
+	var signer *x509.Certificate
+	unread := 0
+	for i, b := range blobs {
+		c, der, err := readCertElement(doc, b)
 		if err != nil {
+			if isArray {
+				if unread < maxCertElementNotes {
+					f.Notes = append(f.Notes, fmt.Sprintf("/Cert[%d] not read: %v", i, err))
+				}
+				unread++
+			}
 			continue
 		}
-		// A DER certificate is a self-delimiting ASN.1 SEQUENCE. Slice to its
-		// exact encoded length so any /Cert zero-padding is dropped without
-		// corrupting a cert whose DER legitimately ends in 0x00 -- which a
-		// bytes.TrimRight(der, "\x00") would eat, making ParseCertificate fail.
-		var raw asn1.RawValue
-		if _, err := asn1.Unmarshal(der, &raw); err != nil {
-			continue
-		}
-		c, err := x509.ParseCertificate(raw.FullBytes)
-		if err != nil {
-			continue
+		if i == 0 {
+			signer = c
 		}
 		f.Certificates = append(f.Certificates, certInfoFrom(c))
 		if sb != nil {
-			sb.Certificates = append(sb.Certificates, bytes.Clone(raw.FullBytes))
+			sb.Certificates = append(sb.Certificates, bytes.Clone(der))
 		}
+	}
+	if unread > maxCertElementNotes {
+		f.Notes = append(f.Notes, fmt.Sprintf("%d more /Cert elements not read", unread-maxCertElementNotes))
 	}
 	if len(f.Certificates) == 0 {
 		f.DecomposeError = "no certificate readable from the /Cert entry"
 		return
 	}
-	// ISO 32000: /Cert[0] is defined as the signing certificate.
-	signer := f.Certificates[0]
-	f.Signer = &signer
+	if signer == nil {
+		f.Notes = append(f.Notes, "signer certificate /Cert[0] not read", digestNotRead+"/Cert[0] not read")
+		return
+	}
+	ci := certInfoFrom(signer)
+	f.Signer = &ci
 	f.SignerIdentified = true
+
+	if contentsErr != nil {
+		f.Notes = append(f.Notes, digestNotRead+"/Contents unreadable: "+contentsErr.Error())
+		return
+	}
+	h := sha256.New()
+	h.Write(signer.Raw)
+	h.Write(contents)
+	var key [sha256.Size]byte
+	h.Sum(key[:0])
+	dec, ok := hr.digests[key]
+	if !ok {
+		dec.oid, dec.notes, dec.err = pkcs1DigestAlgorithm(signer, contents)
+		hr.digests[key] = dec
+	}
+	f.Notes = append(f.Notes, dec.notes...)
+	if dec.err != nil {
+		f.Notes = append(f.Notes, digestNotRead+dec.err.Error())
+		return
+	}
+	f.DigestAlgorithm = algorithmName(dec.oid)
+}
+
+// readCertElement reads one /Cert element as a DER certificate and returns it
+// with its encoded bytes.
+func readCertElement(doc *DocumentState, obj pdfcpu_types.Object) (*x509.Certificate, []byte, error) {
+	der, err := pdfStringBytes(doc, obj)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A DER certificate is a self-delimiting ASN.1 SEQUENCE. Slice to its
+	// exact encoded length so any /Cert zero-padding is dropped without
+	// corrupting a cert whose DER legitimately ends in 0x00 -- which a
+	// bytes.TrimRight(der, "\x00") would eat, making ParseCertificate fail.
+	var raw asn1.RawValue
+	if _, err := asn1.Unmarshal(der, &raw); err != nil {
+		return nil, nil, err
+	}
+	c, err := x509.ParseCertificate(raw.FullBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, raw.FullBytes, nil
 }
 
 // pdfStringBytes renders a PDF string object as raw bytes: hex strings are
@@ -701,7 +864,7 @@ func stripPDFWhitespace(s string) string {
 // coverage, the trailing gap, and whether the excluded hole exactly equals the
 // /Contents hex-string extent. Malformed arrays degrade to CoverageError. This
 // is explicitly a measurement, never a validity verdict.
-func computeByteRangeCoverage(doc *DocumentState, hr *holeRead, sig pdfcpu_types.Dict, f *SignatureField) {
+func computeByteRangeCoverage(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, f *SignatureField) {
 	brObj, ok := sig["ByteRange"]
 	if !ok {
 		f.CoverageError = "/ByteRange missing"
@@ -770,7 +933,7 @@ func computeByteRangeCoverage(doc *DocumentState, hr *holeRead, sig pdfcpu_types
 // file that changed or is locked by another process returns ErrFileChanged or
 // ErrFileBusy (the bare sentinel) and is recorded in hr, so later holes are
 // not read; any other read failure is a mismatch.
-func holeMatchesContents(doc *DocumentState, hr *holeRead, sig pdfcpu_types.Dict, holeStart, holeEnd int64) (bool, error) {
+func holeMatchesContents(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, holeStart, holeEnd int64) (bool, error) {
 	hx, ok := dereference(doc, sig["Contents"]).(pdfcpu_types.HexLiteral)
 	if !ok {
 		return false, nil

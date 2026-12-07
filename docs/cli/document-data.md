@@ -149,6 +149,65 @@ certificate. Only URI names are listed, and in a CRL distribution point the
 list stops at the first name that is not a URI. The Signatures panel shows the
 same rows in the expanded certificate chain.
 
+Every field, signed or not, starts with a `Field ref:` line giving the field
+object's ref (`7 0 R`, or `(direct)` for a field written inline), and a
+`Repeated ref:` line for each ref that is listed more than once in one array,
+for example `Repeated ref: 7 0 R appears 2 times in /AcroForm /Fields`. The
+arrays counted are the top-level `/AcroForm /Fields`, the parent field's
+`/Kids`, the field's own `/Kids` (for its widgets) and each page's `/Annots`
+(`/Annots of page 3`, numbered as `dump pages` numbers pages). A `/Annots`
+array shared by several pages, either one indirect array or one page object
+listed more than once in the page tree, is reported once at its first page as
+`/Annots of page 3 (shared by 40 pages)`. Only listed signature fields and
+their widgets are counted, and only repeats inside one array: a field listed
+twice is still one entry. A field lists at most 32 repeats; the rest are
+counted in one `Repeated ref: 12 more not listed` line. In `--json` these are
+`fieldRef` (always present, `""` for a direct field), `repeatedRefs`
+(`[{"ref": "7 0 R", "in": "/AcroForm /Fields", "count": 2}]`, absent when
+nothing repeats) and `repeatedRefsOmitted` (absent when nothing was left
+out). The Signatures panel shows the same rows, the repeats in amber, and
+marks the tab.
+
+For CMS and `adbe.x509.rsa_sha1` signatures, `/Contents length:` is the
+decoded `/Contents` size, padding included (`contentsLength` in `--json`). CMS
+signatures also get `CMS declared length:`, the header plus the length the
+first element declares (`cmsDeclaredLength`), read before the CMS is parsed,
+so it is there when the parse fails. It is absent for a BER token with an
+indefinite top-level length and for a header that does not read. When the
+declared length is larger than `/Contents`, a note says
+`CMS declares 4562 bytes but /Contents holds 4096; the CMS is cut short`,
+which is what a timestamp token truncated to its reserved space looks like.
+
+For `adbe.x509.rsa_sha1`, `/Cert` may be one string or an array of strings.
+`/Cert[0]` is the signer (ISO 32000-1 Table 252); when it does not read, the
+signer is `(not identified)` with the note
+`signer certificate /Cert[0] not read`, and the certificates that did read are
+still listed. Each array element that does not read gets a
+`/Cert[i] not read: <reason>` note (at most 16, then a count). The
+`Digest algorithm:` of an rsa_sha1 signature comes from the PKCS#1 DigestInfo:
+`/Contents` (a DER OCTET STRING, then zero padding) is decoded with the
+`/Cert[0]` public key and the DigestInfo algorithm OID is shown, or the
+dotted OID when it has no name. Only the algorithm is read; the recovered
+digest is not shown or compared with anything. When it cannot be read, a note
+starting `digest algorithm not read:` says why (the key is not RSA, the
+modulus is over 16384 bits, the signature length does not match the modulus,
+the padding is not a PKCS#1 v1.5 type 1 block, and so on). Non-zero bytes
+after the OCTET STRING get a note with their count and offset.
+
+An `ETSI.RFC3161` document timestamp shows its CMS digest as
+`SignerInfo digest:` instead of `Digest algorithm:`, because that is the
+TSA's own SignerInfo digest and often differs from the hash that was
+timestamped. The TSTInfo inside the token adds `Imprint algorithm:` (the
+messageImprint hash), `Timestamp time:` (genTime, as RFC 3339 UTC with the
+raw value after it, or the raw value alone when it does not parse) and `TSA:`
+(the tsa name when the token has one: a DN, or `email:`, `dns:` or `uri:` plus
+the value). In `--json`, `digestAlgorithm` keeps its meaning and `timestamp`
+carries `messageImprintAlgorithm`, `genTimeRaw`, `genTime` and `tsa` (omitted
+when absent). An encapsulated content that is not TSTInfo, a detached TSTInfo
+and a TSTInfo that does not parse as DER give a note instead.
+`openssl ts -reply -token_in -in tok.der -token_out -text` on a token written
+with `--export-cms tok.der` prints the same facts.
+
 `--export-cms FILE` writes the signature's CMS to FILE: the decoded
 `/Contents` bytes from the start through the end of the CMS element, in the
 encoding found, so a BER signature stays BER. The zero padding after the
