@@ -1,7 +1,6 @@
 package pdfcore
 
 import (
-	"bytes"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/asn1"
@@ -14,10 +13,15 @@ import (
 // not be decoded.
 const digestNotRead = "digest algorithm not read: "
 
-// maxRSAModulusBits bounds the modulus used to decode an rsa_sha1 /Contents,
-// which bounds the cost of the modular exponentiation on a crafted
-// certificate.
-const maxRSAModulusBits = 16384
+// maxRSAModulusBits and maxRSAExponent bound the modulus and public exponent
+// used to decode an rsa_sha1 /Contents. Together they bound the cost of the
+// modular exponentiation on a crafted certificate: crypto/x509 accepts any
+// positive exponent up to 2^63-1, so the exponent is held to the crypto/rsa
+// limit of 2^31-1.
+const (
+	maxRSAModulusBits = 16384
+	maxRSAExponent    = 1<<31 - 1
+)
 
 // pkcs1Decode is one pkcs1DigestAlgorithm result.
 type pkcs1Decode struct {
@@ -36,8 +40,8 @@ type pkcs1DigestInfo struct {
 // STRING holding a PKCS#1 v1.5 signature, then zero padding) with the public
 // key of cert and returns the DigestInfo algorithm OID. It reads the
 // algorithm only: the recovered digest is not compared with anything. notes
-// carries facts found on the way (non-zero bytes after the signature); err
-// says why the algorithm was not read.
+// carries facts found on the way (bytes after the signature that hold non-zero
+// data); err says why the algorithm was not read.
 func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte) (oid asn1.ObjectIdentifier, notes []string, err error) {
 	var sig []byte
 	if len(contents) == 0 || contents[0] != asn1.TagOctetString {
@@ -47,20 +51,33 @@ func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte) (oid asn1.Obj
 	if err != nil {
 		return nil, nil, errors.New("/Contents is not a DER OCTET STRING")
 	}
-	if nz := len(rest) - bytes.Count(rest, []byte{0}); nz > 0 {
-		notes = append(notes, fmt.Sprintf("%d non-zero bytes after the PKCS#1 signature at /Contents offset %d", nz, len(contents)-len(rest)))
+	// Count from the first byte after the OCTET STRING through the last
+	// non-zero byte; the zero bytes after that are padding.
+	for i := len(rest) - 1; i >= 0; i-- {
+		if rest[i] != 0 {
+			n := i + 1
+			if n == 1 {
+				notes = append(notes, fmt.Sprintf("1 byte after the PKCS#1 signature at /Contents offset %d contains non-zero data", len(contents)-len(rest)))
+			} else {
+				notes = append(notes, fmt.Sprintf("%d bytes after the PKCS#1 signature at /Contents offset %d contain non-zero data", n, len(contents)-len(rest)))
+			}
+			break
+		}
 	}
 
 	pub, ok := cert.PublicKey.(*rsa.PublicKey)
 	if !ok || pub == nil || pub.N == nil || pub.N.Sign() <= 0 {
 		return nil, notes, errors.New("/Cert[0] key is not RSA")
 	}
-	// Refuse an oversized modulus before any exponentiation.
+	// Refuse an oversized modulus or exponent before any exponentiation.
 	if bits := pub.N.BitLen(); bits > maxRSAModulusBits {
 		return nil, notes, fmt.Errorf("/Cert[0] RSA modulus is %d bits, over the %d-bit limit", bits, maxRSAModulusBits)
 	}
 	if pub.E <= 0 {
 		return nil, notes, errors.New("/Cert[0] RSA exponent is not positive")
+	}
+	if pub.E > maxRSAExponent {
+		return nil, notes, fmt.Errorf("/Cert[0] RSA exponent is %d, over the 2^31-1 limit", pub.E)
 	}
 	k := (pub.N.BitLen() + 7) / 8
 	if len(sig) != k {
@@ -78,8 +95,8 @@ func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte) (oid asn1.Obj
 
 // parsePKCS1DigestInfo checks a PKCS#1 v1.5 type-1 encoded message (00 01, at
 // least 8 bytes of FF, 00, then a DER DigestInfo with nothing after it) and
-// returns the DigestInfo algorithm OID. The AlgorithmIdentifier parameters may
-// be NULL or absent.
+// returns the DigestInfo algorithm OID. The AlgorithmIdentifier parameters
+// must be NULL or absent.
 func parsePKCS1DigestInfo(em []byte) (asn1.ObjectIdentifier, error) {
 	if len(em) < 2 || em[0] != 0x00 || em[1] != 0x01 {
 		return nil, errors.New("not a PKCS#1 v1.5 type 1 block")
@@ -104,6 +121,9 @@ func parsePKCS1DigestInfo(em []byte) (asn1.ObjectIdentifier, error) {
 	}
 	if len(di.DigestAlgorithm.Algorithm) == 0 {
 		return nil, errors.New("DigestInfo has no algorithm OID")
+	}
+	if p := di.DigestAlgorithm.Parameters.FullBytes; len(p) > 0 && (len(p) != 2 || p[0] != asn1.TagNull || p[1] != 0) {
+		return nil, errors.New("DigestInfo algorithm parameters are present and not NULL")
 	}
 	return di.DigestAlgorithm.Algorithm, nil
 }

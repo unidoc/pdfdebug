@@ -110,7 +110,7 @@ func gapFixturePKI(t *testing.T) *gapPKI {
 	t.Helper()
 	gapPKIOnce.Do(func() { gapPKIVal, gapPKIErr = newGapPKI() })
 	if gapPKIErr != nil {
-		t.Fatalf("gap PKI generation failed: %v", gapPKIErr)
+		t.Fatalf("test PKI generation failed: %v", gapPKIErr)
 	}
 	return gapPKIVal
 }
@@ -221,7 +221,7 @@ func gapPDF(t *testing.T, objs []string, payload func(signed []byte) []byte, cut
 	file := assemblePDF(objs)
 	ci := bytes.Index(file, []byte("/Contents <"))
 	if ci < 0 {
-		t.Fatal("gap fixture: no /Contents placeholder")
+		t.Fatal("fixture: no /Contents placeholder")
 	}
 	holeStart := ci + len("/Contents ")
 	closeAt := bytes.IndexByte(file[holeStart:], '>')
@@ -230,14 +230,14 @@ func gapPDF(t *testing.T, objs []string, payload func(signed []byte) []byte, cut
 	br := []byte("[" + pad10(0) + " " + pad10(holeStart) + " " + pad10(holeEnd) + " " + pad10(len(file)-holeEnd) + "]")
 	bi := bytes.Index(file, []byte("/ByteRange ["))
 	if bi < 0 {
-		t.Fatal("gap fixture: no /ByteRange placeholder")
+		t.Fatal("fixture: no /ByteRange placeholder")
 	}
 	copy(file[bi+len("/ByteRange "):], br)
 	signed := append(append([]byte{}, file[:holeStart]...), file[holeEnd:]...)
 	hx := hex.EncodeToString(payload(signed))
 	if len(hx) > hexCap {
 		if !cut {
-			t.Fatalf("gap fixture: payload of %d hex digits exceeds the %d-digit hole", len(hx), hexCap)
+			t.Fatalf("fixture: payload of %d hex digits exceeds the %d-digit hole", len(hx), hexCap)
 		}
 		hx = hx[:hexCap]
 	}

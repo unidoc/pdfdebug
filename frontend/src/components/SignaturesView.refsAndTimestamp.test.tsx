@@ -278,8 +278,8 @@ describe('SignaturesView length rows', () => {
   });
 });
 
-describe('SignaturesView new rows carry no trust wording', () => {
-  test('labels and values of the new rows', async () => {
+describe('SignaturesView ref, length and timestamp rows carry no trust wording', () => {
+  test('labels and values of the ref, length and timestamp rows', async () => {
     await renderWith([
       { ...timestampEntry, repeatedRefs: [{ ref: '7 0 R', in: '/AcroForm /Fields', count: 2 }] },
       unsignedEntry,

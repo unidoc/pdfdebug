@@ -17,8 +17,10 @@ type TimestampInfo struct {
 	MessageImprintAlgorithm string `json:"messageImprintAlgorithm"`
 	// GenTimeRaw is the genTime GeneralizedTime as written.
 	GenTimeRaw string `json:"genTimeRaw"`
-	// GenTime is GenTimeRaw as RFC 3339 UTC with any fraction kept; empty
-	// when it does not parse.
+	// GenTime is the instant GenTimeRaw names, as RFC 3339 UTC. A fraction of
+	// a second is written with '.' and without trailing zeros, so for a DER
+	// genTime it has the same digits as GenTimeRaw. Empty when GenTimeRaw does
+	// not parse as YYYYMMDDHHMMSS, an optional '.' or ',' fraction, then 'Z'.
 	GenTime string `json:"genTime"`
 	// TSA is the tsa GeneralName: a DN, "email:", "dns:" or "uri:" plus the
 	// value, or "GeneralName [n] (not decoded)"; empty when absent.
@@ -71,7 +73,38 @@ func readTimestamp(encap asn1.RawValue, f *SignatureField) {
 		f.Notes = append(f.Notes, "TSTInfo not read: "+err.Error())
 		return
 	}
+	if info.GenTime != "" && !derGeneralizedTime(info.GenTimeRaw) {
+		f.Notes = append(f.Notes, "genTime is not in DER form (YYYYMMDDHHMMSS, an optional '.' fraction without trailing zeros, then Z)")
+	}
 	f.Timestamp = &info
+}
+
+// derGeneralizedTime reports whether s is a GeneralizedTime in the DER form
+// RFC 3161 requires for genTime: YYYYMMDDHHMMSS, an optional '.' and fraction
+// digits whose last digit is not 0, then 'Z'. Digits are not range-checked.
+func derGeneralizedTime(s string) bool {
+	if len(s) < 15 || s[len(s)-1] != 'Z' {
+		return false
+	}
+	body := s[:len(s)-1]
+	for i := 0; i < 14; i++ {
+		if body[i] < '0' || body[i] > '9' {
+			return false
+		}
+	}
+	if len(body) == 14 {
+		return true
+	}
+	frac := body[14:]
+	if frac[0] != '.' || len(frac) < 2 || frac[len(frac)-1] == '0' {
+		return false
+	}
+	for i := 1; i < len(frac); i++ {
+		if frac[i] < '0' || frac[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // parseTSTInfo reads an RFC 3161 TSTInfo (section 2.4.2), which must be DER.

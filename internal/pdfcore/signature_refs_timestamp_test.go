@@ -180,10 +180,18 @@ func TestPKCS1DigestAlgorithm(t *testing.T) {
 			t.Errorf("= %v, %q, %v; want SHA-256, no notes, no error", oid, notes, err)
 		}
 	})
+	t.Run("one non-zero byte after the signature", func(t *testing.T) {
+		in := append(append([]byte{}, octets...), 5, 0, 0)
+		_, notes, err := pkcs1DigestAlgorithm(cert, in)
+		want := "1 byte after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(octets)) + " contains non-zero data"
+		if err != nil || len(notes) != 1 || notes[0] != want {
+			t.Errorf("notes = %q, err = %v; want [%q]", notes, err, want)
+		}
+	})
 	t.Run("non-zero bytes after the signature", func(t *testing.T) {
 		in := append(append([]byte{}, octets...), 0, 7, 0, 9, 0)
 		_, notes, err := pkcs1DigestAlgorithm(cert, in)
-		want := "2 non-zero bytes after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(octets))
+		want := "4 bytes after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(octets)) + " contain non-zero data"
 		if err != nil || len(notes) != 1 || notes[0] != want {
 			t.Errorf("notes = %q, err = %v; want [%q]", notes, err, want)
 		}
@@ -211,6 +219,8 @@ func TestPKCS1DigestAlgorithm(t *testing.T) {
 		{"ECDSA key", digestTestCert(t, key, &ecKey.PublicKey), octets, "/Cert[0] key is not RSA"},
 		{"modulus over the limit", digestTestCert(t, key, &rsa.PublicKey{N: new(big.Int).SetBytes(huge), E: 65537}),
 			mustMarshal(t, make([]byte, 2050)), "/Cert[0] RSA modulus is 16400 bits, over the 16384-bit limit"},
+		{"exponent over the limit", digestTestCert(t, key, &rsa.PublicKey{N: key.N, E: 1 << 31}),
+			octets, "/Cert[0] RSA exponent is 2147483648, over the 2^31-1 limit"},
 		{"signature one byte short", cert, mustMarshal(t, sig[1:]), "signature is 255 bytes, the modulus is 256"},
 		{"value not below the modulus", cert, mustMarshal(t, ff), "signature value is not below the modulus"},
 	}
@@ -273,6 +283,39 @@ func TestReadTimestamp_EncapsulatedContentNotes(t *testing.T) {
 	readTimestamp(asn1.RawValue{FullBytes: gapTLV(0x30, mustMarshal(t, oidTSTInfo), gapTLV(0xA0, gapTLV(0x04, tst)))}, &f)
 	if f.Timestamp == nil || f.Timestamp.MessageImprintAlgorithm != "SHA-256" || len(f.Notes) != 0 {
 		t.Errorf("Timestamp = %+v, Notes = %q; want a SHA-256 imprint and no notes", f.Timestamp, f.Notes)
+	}
+}
+
+func TestReadTimestamp_GenTimeDERForm(t *testing.T) {
+	const note = "genTime is not in DER form (YYYYMMDDHHMMSS, an optional '.' fraction without trailing zeros, then Z)"
+	cases := []struct {
+		raw, genTime, note string
+	}{
+		{"20240102150405Z", "2024-01-02T15:04:05Z", ""},
+		{"20240102150405.125Z", "2024-01-02T15:04:05.125Z", ""},
+		{"20240102150405,5Z", "2024-01-02T15:04:05.5Z", note},
+		{"20240102150405.120Z", "2024-01-02T15:04:05.12Z", note},
+		{"2024XX02150405Z", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			tst := gapTSTInfo(t, gapTST{genTime: tc.raw})
+			f := SignatureField{}
+			readTimestamp(asn1.RawValue{FullBytes: gapTLV(0x30, mustMarshal(t, oidTSTInfo), gapTLV(0xA0, gapTLV(0x04, tst)))}, &f)
+			if f.Timestamp == nil {
+				t.Fatalf("Timestamp nil, Notes = %q", f.Notes)
+			}
+			if f.Timestamp.GenTimeRaw != tc.raw || f.Timestamp.GenTime != tc.genTime {
+				t.Errorf("genTimeRaw, genTime = %q, %q; want %q, %q", f.Timestamp.GenTimeRaw, f.Timestamp.GenTime, tc.raw, tc.genTime)
+			}
+			var want []string
+			if tc.note != "" {
+				want = []string{tc.note}
+			}
+			if !reflect.DeepEqual(f.Notes, want) {
+				t.Errorf("Notes = %q, want %q", f.Notes, want)
+			}
+		})
 	}
 }
 
@@ -496,6 +539,33 @@ func TestGetSignatures_SharedKidsArrayParentsNotListed(t *testing.T) {
 	}
 }
 
+func TestGetSignatures_SharedWidgetKidsArrayRepeatsOnEachField(t *testing.T) {
+	// Two fields share one indirect /Kids array holding only a widget: both
+	// are listed and both own the widget repeated in the page /Annots.
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [6 0 R 6 0 R] >>"},
+		rawObj{4, "<< /T (a) /FT /Sig /Kids 20 0 R >>"},
+		rawObj{5, "<< /T (b) /FT /Sig /Kids 20 0 R >>"},
+		rawObj{6, "<< /Type /Annot /Subtype /Widget /Rect [0 0 0 0] >>"},
+		rawObj{20, "[6 0 R]"},
+	))
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if len(list.Signatures) != 2 {
+		t.Fatalf("listed %d fields, want 2", len(list.Signatures))
+	}
+	want := []RepeatedRef{{"6 0 R", "/Annots of page 1", 2}}
+	for _, f := range list.Signatures {
+		if !reflect.DeepEqual(f.RepeatedRefs, want) {
+			t.Errorf("%s: RepeatedRefs = %+v, want %+v", f.FieldName, f.RepeatedRefs, want)
+		}
+	}
+}
+
 func TestGetSignatures_RSASHA1SharedSignatureDecodedForEachField(t *testing.T) {
 	// Fields sharing one rsa_sha1 signature dict reuse one DigestInfo decode
 	// and each carries the same digest algorithm and notes.
@@ -525,7 +595,7 @@ func TestGetSignatures_RSASHA1SharedSignatureDecodedForEachField(t *testing.T) {
 	if len(list.Signatures) != 2 {
 		t.Fatalf("listed %d fields, want 2", len(list.Signatures))
 	}
-	want := "1 non-zero bytes after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(contents)-2)
+	want := "2 bytes after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(contents)-2) + " contain non-zero data"
 	for _, f := range list.Signatures {
 		if f.DigestAlgorithm != "SHA-256" || !containsString(f.Notes, want) {
 			t.Errorf("%s: digestAlgorithm %q, notes %q; want SHA-256 and %q", f.FieldName, f.DigestAlgorithm, f.Notes, want)

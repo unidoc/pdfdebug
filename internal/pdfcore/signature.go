@@ -261,13 +261,20 @@ type sigWalk struct {
 	// refused is the first refused hole read, so later signatures skip the
 	// read and carry the same note.
 	refused error
-	// kidArrays holds the object numbers of the indirect /Fields and /Kids
-	// arrays already expanded, each mapped to whether it holds a child field.
-	kidArrays map[int]bool
+	// kidArrays maps the object numbers of the indirect /Fields and /Kids
+	// arrays already expanded to what the expansion found.
+	kidArrays map[int]*kidArray
 	// digests caches rsa_sha1 DigestInfo decodes by signer certificate and
 	// /Contents, so many fields sharing one signature pay for one
 	// exponentiation.
 	digests map[[sha256.Size]byte]pkcs1Decode
+}
+
+// kidArray is what expanding one indirect /Kids or /Fields array found.
+type kidArray struct {
+	hasChild bool                       // an element is a dict with /T
+	kids     pdfcpu_types.Array         // the array's elements
+	widgets  []pdfcpu_types.IndirectRef // indirect /T-less dict elements
 }
 
 // collectSignatures walks /AcroForm /Fields in document order. When sink is
@@ -283,11 +290,19 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 	if acro == nil {
 		return sigs
 	}
-	hr := &sigWalk{kidArrays: map[int]bool{}, digests: map[[sha256.Size]byte]pkcs1Decode{}}
+	hr := &sigWalk{kidArrays: map[int]*kidArray{}, digests: map[[sha256.Size]byte]pkcs1Decode{}}
 	seen := map[int]bool{}
 	fields := dereferenceArray(doc, acro["Fields"])
 	if ref, ok := acro["Fields"].(pdfcpu_types.IndirectRef); ok && fields != nil {
-		hr.kidArrays[ref.ObjectNumber.Value()] = holdsChildField(doc, fields)
+		ka := &kidArray{hasChild: holdsChildField(doc, fields), kids: fields}
+		if !ka.hasChild {
+			for _, e := range fields {
+				if r, ok := e.(pdfcpu_types.IndirectRef); ok && asDict(dereference(doc, e)) != nil {
+					ka.widgets = append(ka.widgets, r)
+				}
+			}
+		}
+		hr.kidArrays[ref.ObjectNumber.Value()] = ka
 	}
 	var places []fieldPlace
 	var parents []fieldParent
@@ -310,7 +325,9 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 // fields already walked and hr.kidArrays those of the indirect /Kids arrays
 // already expanded: a field or array reached a second time, through a /Kids
 // cycle or a repeated reference, is not walked again, so a crafted field tree
-// cannot make the walk loop or grow exponentially.
+// cannot make the walk loop or grow exponentially. A later field sharing an
+// expanded array that holds no child field takes the widgets and kids
+// recorded for it.
 func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, seen map[int]bool, out *[]SignatureField, places *[]fieldPlace, parents *[]fieldParent, sink *[]SignatureBytes) {
 	if depth > maxNodeIDDepth {
 		return
@@ -349,14 +366,16 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	// ref for seen, so a shared array would otherwise be walked again per
 	// parent, doubling at each level. A field whose array was already
 	// expanded is a parent field, and is not listed, when that array holds a
-	// child field.
+	// child field; otherwise it reuses the widgets found by the expansion.
 	var kids pdfcpu_types.Array
+	var fresh, reused *kidArray
 	if ref, ok := d["Kids"].(pdfcpu_types.IndirectRef); !ok {
 		kids = dereferenceArray(doc, d["Kids"])
-	} else if hasChild, done := hr.kidArrays[ref.ObjectNumber.Value()]; done {
-		recursed = hasChild
+	} else if reused = hr.kidArrays[ref.ObjectNumber.Value()]; reused != nil {
+		recursed = reused.hasChild
 	} else if kids = dereferenceArray(doc, d["Kids"]); kids != nil {
-		hr.kidArrays[ref.ObjectNumber.Value()] = holdsChildField(doc, kids)
+		fresh = &kidArray{hasChild: holdsChildField(doc, kids), kids: kids}
+		hr.kidArrays[ref.ObjectNumber.Value()] = fresh
 	}
 	for _, kid := range kids {
 		kd := asDict(dereference(doc, kid))
@@ -369,6 +388,12 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 		} else if ref, ok := kid.(pdfcpu_types.IndirectRef); ok {
 			place.widgets = append(place.widgets, ref)
 		}
+	}
+	if fresh != nil && !fresh.hasChild {
+		fresh.widgets = place.widgets
+	}
+	if reused != nil && !reused.hasChild {
+		kids, place.widgets = reused.kids, reused.widgets
 	}
 	if recursed {
 		*parents = append(*parents, fieldParent{ref: fieldRef, kids: kids})

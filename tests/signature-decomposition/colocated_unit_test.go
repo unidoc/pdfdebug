@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-var gapUnitTests = []string{
+var readerUnitTests = []string{
 	"TestDeclaredElementLength",
 	"TestDeclaredElementLength_FourOctetMaxDoesNotOverflow",
 	"TestDeclaredElementLength_MatchesDERFixtures",
@@ -22,15 +22,15 @@ var gapUnitTests = []string{
 	"FuzzParseTSTInfo",
 }
 
-func TestPdfcoreSignatureGapReaders(t *testing.T) {
-	run := "^(" + strings.Join(gapUnitTests, "|") + ")$"
+func TestPdfcoreSignatureByteReaders(t *testing.T) {
+	run := "^(" + strings.Join(readerUnitTests, "|") + ")$"
 	cmd := exec.Command("go", "test", "-count=1", "-v", "-run", run, "./internal/pdfcore/")
 	cmd.Dir = projectRoot(t)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go test ./internal/pdfcore/ failed: %v\n%s", err, out)
 	}
-	for _, name := range gapUnitTests {
+	for _, name := range readerUnitTests {
 		if !strings.Contains(string(out), "--- PASS: "+name+" ") {
 			t.Errorf("%s did not pass:\n%s", name, out)
 		}

@@ -77,12 +77,12 @@ func sigRows(out, label string) []string {
 	return vals
 }
 
-// sigNewRowLabels are the rows for field refs, lengths and timestamp facts.
-var sigNewRowLabels = []string{"Field ref", "Repeated ref", "SignerInfo digest", "Imprint algorithm",
+// sigRefLengthTimestampLabels are the rows for field refs, lengths and timestamp facts.
+var sigRefLengthTimestampLabels = []string{"Field ref", "Repeated ref", "SignerInfo digest", "Imprint algorithm",
 	"Timestamp time", "TSA", "/Contents length", "CMS declared length"}
 
-// Each new fixture prints the rows that apply to it and none that do not, in
-// ASCII, with no trust wording in any new row.
+// Each fixture prints the field ref, length and timestamp rows that apply to it
+// and none that do not, in ASCII, with no trust wording in those rows.
 func TestPrintSignaturesPlain_RefLengthAndTimestampRows(t *testing.T) {
 	cases := []struct {
 		fixture string
@@ -129,7 +129,7 @@ func TestPrintSignaturesPlain_RefLengthAndTimestampRows(t *testing.T) {
 					t.Fatalf("non-ASCII byte 0x%02x at %d", out[i], i)
 				}
 			}
-			for _, label := range sigNewRowLabels {
+			for _, label := range sigRefLengthTimestampLabels {
 				for _, v := range sigRows(out, label) {
 					row := strings.ToLower(label + ": " + v)
 					for _, w := range []string{"valid", "verified", "trusted"} {
@@ -211,7 +211,7 @@ func TestPrintSignaturesPlain_RepeatedRefsOmittedRow(t *testing.T) {
 
 // --json unmarshals into []pdfcore.SignatureField with the field ref, repeated
 // refs, lengths and timestamp filled.
-func TestDumpSignaturesJSON_UnmarshalsNewFields(t *testing.T) {
+func TestDumpSignaturesJSON_UnmarshalsRefLengthAndTimestampFields(t *testing.T) {
 	decode := func(name string) pdfcore.SignatureField {
 		t.Helper()
 		stdout, stderr, code := runDispatch(t, "dump", "signatures", "--json", testdataPath(t, name))

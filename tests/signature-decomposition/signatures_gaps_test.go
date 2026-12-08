@@ -277,7 +277,7 @@ func TestSignatures_RSASHA1NonZeroBytesAfterSignature(t *testing.T) {
 	}
 	cert := "[" + pdfLiteral(p.leafDER) + " " + pdfLiteral(p.caDER) + "]"
 	e := oneEntry(t, dumpJSON(t, writeTempPDF(t, "rsa-sha1.pdf", rsaSHA1PDF(t, cert, contents))))
-	want := fmt.Sprintf("2 non-zero bytes after the PKCS#1 signature at /Contents offset %d", sigLen)
+	want := fmt.Sprintf("2 bytes after the PKCS#1 signature at /Contents offset %d contain non-zero data", sigLen)
 	if !hasNote(e, want) {
 		t.Errorf("notes = %q, want %q", notes(e), want)
 	}
@@ -816,7 +816,7 @@ func TestSignatures_PlainSignerInfoLabelOnlyOnTimestamps(t *testing.T) {
 	}
 }
 
-func TestSignatures_FieldRefRowOnEveryNewFixture(t *testing.T) {
+func TestSignatures_FieldRefRowOnRSASHA1TimestampAndRepeatedRefFixtures(t *testing.T) {
 	for _, name := range []string{"signed-rsa-sha1-cert-array.pdf", "signed-doc-timestamp.pdf",
 		"signed-doc-timestamp-truncated.pdf", "signed-repeated-refs.pdf"} {
 		t.Run(name, func(t *testing.T) {
@@ -834,11 +834,11 @@ func TestSignatures_FieldRefRowOnEveryNewFixture(t *testing.T) {
 	}
 }
 
-// newRowLabels are the plain-text rows added for refs, lengths and timestamps.
-var newRowLabels = []string{"Field ref", "Repeated ref", "SignerInfo digest", "Imprint algorithm",
+// refLengthTimestampLabels are the plain-text rows for refs, lengths and timestamps.
+var refLengthTimestampLabels = []string{"Field ref", "Repeated ref", "SignerInfo digest", "Imprint algorithm",
 	"Timestamp time", "TSA", "/Contents length", "CMS declared length"}
 
-func TestSignatures_NewRowsCarryNoTrustWords(t *testing.T) {
+func TestSignatures_RefLengthTimestampRowsCarryNoTrustWords(t *testing.T) {
 	var outs []string
 	for _, name := range []string{"signed-rsa-sha1-cert-array.pdf", "signed-doc-timestamp.pdf",
 		"signed-doc-timestamp-truncated.pdf", "signed-repeated-refs.pdf"} {
@@ -847,7 +847,7 @@ func TestSignatures_NewRowsCarryNoTrustWords(t *testing.T) {
 	outs = append(outs, dumpPlain(t, writeTempPDF(t, "ts.pdf", docTimestampPDF(t, tstOpt{}))))
 	seen := 0
 	for _, out := range outs {
-		for _, label := range newRowLabels {
+		for _, label := range refLengthTimestampLabels {
 			for _, v := range plainRows(out, label) {
 				seen++
 				row := strings.ToLower(label + ": " + v)
@@ -860,13 +860,13 @@ func TestSignatures_NewRowsCarryNoTrustWords(t *testing.T) {
 		}
 	}
 	if seen == 0 {
-		t.Errorf("none of the new rows was printed")
+		t.Errorf("none of the field ref, length or timestamp rows was printed")
 	}
 }
 
 // --- docs and changelog ------------------------------------------------------
 
-func TestSignatures_GapFieldsDocumented(t *testing.T) {
+func TestSignatures_RefLengthTimestampFieldsDocumented(t *testing.T) {
 	doc, err := os.ReadFile(filepath.Join(projectRoot(t), "docs", "cli", "document-data.md"))
 	if err != nil {
 		t.Fatalf("read document-data.md: %v", err)
@@ -888,7 +888,7 @@ func TestSignatures_GapFieldsDocumented(t *testing.T) {
 	}
 }
 
-func TestSignatures_GapsInChangelog(t *testing.T) {
+func TestSignatures_RefLengthTimestampInChangelog(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(projectRoot(t), "CHANGELOG.md"))
 	if err != nil {
 		t.Fatalf("read CHANGELOG.md: %v", err)

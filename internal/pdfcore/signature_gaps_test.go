@@ -1,6 +1,6 @@
-// Unit tests and fuzz targets for the readers behind the signature
-// decomposition gaps: declaredElementLength (header + declared length of the
-// first BER/DER element), parsePKCS1DigestInfo (PKCS#1 v1.5 type-1 block and
+// Unit tests and fuzz targets for the signature byte readers:
+// declaredElementLength (header + declared length of the first BER/DER
+// element), parsePKCS1DigestInfo (PKCS#1 v1.5 type-1 block and
 // DigestInfo) and parseTSTInfo (RFC 3161 TSTInfo). Every reader takes
 // untrusted bytes and must return an error, never panic or read past its
 // input.
@@ -196,6 +196,24 @@ func TestParsePKCS1DigestInfo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if oid, err := parsePKCS1DigestInfo(tc.em); err == nil {
 				t.Errorf("parsePKCS1DigestInfo(% X) = %v, want an error", tc.em, oid)
+			}
+		})
+	}
+
+	notNull := []struct {
+		name   string
+		params []byte
+	}{
+		{"OCTET STRING parameters", gapTLV(0x04, []byte{1})},
+		{"NULL with content", gapTLV(0x05, []byte{0})},
+		{"empty SEQUENCE parameters", gapTLV(0x30)},
+	}
+	for _, tc := range notNull {
+		t.Run(tc.name, func(t *testing.T) {
+			di := gapTLV(0x30, gapTLV(0x30, mustMarshal(t, gapOIDSHA256), tc.params), gapTLV(0x04, make([]byte, 32)))
+			oid, err := parsePKCS1DigestInfo(gapEM(0x01, 100, di))
+			if want := "DigestInfo algorithm parameters are present and not NULL"; err == nil || err.Error() != want {
+				t.Errorf("= %v, %v; want error %q", oid, err, want)
 			}
 		})
 	}
