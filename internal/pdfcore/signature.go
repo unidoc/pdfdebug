@@ -143,8 +143,8 @@ type SignatureField struct {
 	ContentsLength *int `json:"contentsLength,omitempty"`
 	// CMSDeclaredLength is the header size plus the declared content length
 	// of the first element in /Contents, for CMS SubFilters only; nil for an
-	// indefinite length, a header that does not read or a /Contents that
-	// starts with a zero byte.
+	// indefinite length, a header that does not read or a first element that
+	// is not a SEQUENCE (such as the zero byte of padding).
 	CMSDeclaredLength *int `json:"cmsDeclaredLength,omitempty"`
 	// Timestamp holds the TSTInfo facts of an ETSI.RFC3161 document
 	// timestamp; nil for other types or when the TSTInfo was not read.
@@ -727,7 +727,9 @@ func decomposeCMS(doc *DocumentState, sig pdfcpu_types.Dict, f *SignatureField, 
 	}
 	contentsLen := len(raw)
 	f.ContentsLength = &contentsLen
-	if declared, ok := declaredElementLength(raw); ok {
+	// A ContentInfo is a SEQUENCE, so 0x30 in DER and BER alike; any other
+	// first octet is not a CMS token and declares nothing about one.
+	if declared, ok := declaredElementLength(raw); ok && raw[0] == 0x30 {
 		f.CMSDeclaredLength = &declared
 		if declared > contentsLen {
 			f.Notes = append(f.Notes, fmt.Sprintf("CMS declares %d bytes but /Contents holds %d; the CMS is cut short", declared, contentsLen))

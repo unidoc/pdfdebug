@@ -176,7 +176,8 @@ signatures also get `CMS declared length:`, the header plus the length the
 first element declares (`cmsDeclaredLength`), read before the CMS is parsed,
 so it is there when the parse fails. It is absent for a BER token with an
 indefinite top-level length, for a header that does not read and for a
-`/Contents` that starts with a zero byte, as one of only padding does. When the
+`/Contents` whose first element is not a SEQUENCE (`0x30`), such as one of
+only padding. When the
 declared length is larger than `/Contents`, a note says
 `CMS declares 4562 bytes but /Contents holds 4096; the CMS is cut short`,
 which is what a timestamp token truncated to its reserved space looks like.

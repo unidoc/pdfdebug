@@ -128,6 +128,37 @@ func TestGetSignatures_AllZeroContentsHasNoDeclaredLength(t *testing.T) {
 	}
 }
 
+func TestGetSignatures_NonSequenceContentsHasNoDeclaredLength(t *testing.T) {
+	// A CMS /Contents whose first element is not a SEQUENCE declares no CMS
+	// length and gets no cut-short note, however large its header says it is.
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		rawObj{4, "<< /T (a) /FT /Sig /V 9 0 R >>"},
+		rawObj{9, "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /Contents <047fffffff" + strings.Repeat("00", 59) + "> >>"},
+	))
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if len(list.Signatures) != 1 {
+		t.Fatalf("listed %d fields, want 1", len(list.Signatures))
+	}
+	f := list.Signatures[0]
+	if f.ContentsLength == nil || *f.ContentsLength != 64 {
+		t.Errorf("ContentsLength = %v, want 64", f.ContentsLength)
+	}
+	if f.CMSDeclaredLength != nil {
+		t.Errorf("CMSDeclaredLength = %d, want nil", *f.CMSDeclaredLength)
+	}
+	for _, n := range f.Notes {
+		if strings.Contains(n, "cut short") {
+			t.Errorf("unexpected note %q", n)
+		}
+	}
+}
+
 func TestGetSignatures_RepeatedRefsFixture(t *testing.T) {
 	f := openSigFixture(t, "signed-repeated-refs.pdf")
 	if f.FieldRef != "4 0 R" {

@@ -28,7 +28,7 @@ const (
 // maxRSAModulusBits and maxRSAExponent limits takes about 5 ms on an Apple
 // M-series core, so 256 of them hold the document lock for about 1.3 s.
 // Repeated signer certificate and /Contents pairs reuse the first decode, and
-// decodes refused before the exponentiation, do not count.
+// decodes refused before the exponentiation do not count.
 const maxRSADecodes = 256
 
 // pkcs1Decode is one pkcs1DigestAlgorithm result.
