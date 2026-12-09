@@ -158,7 +158,9 @@ arrays counted are the top-level `/AcroForm /Fields`, the parent field's
 (`/Annots of page 3`, numbered as `dump pages` numbers pages). A `/Annots`
 array shared by several pages, either one indirect array or one page object
 listed more than once in the page tree, is reported once at its first page as
-`/Annots of page 3 (shared by 40 pages)`. Only listed signature fields and
+`/Annots of page 3 (shared by 40 pages)`. In the same way an indirect `/Kids`
+array shared by several parent fields is reported once, at its first parent,
+as `/Kids of 5 0 R (shared by 3 fields)`. Only listed signature fields and
 their widgets are counted, and only repeats inside one array: a field listed
 twice is still one entry. A field lists at most 32 repeats; the rest are
 counted in one `Repeated ref: 12 more not listed` line. In `--json` these are

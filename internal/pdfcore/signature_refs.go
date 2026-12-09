@@ -10,6 +10,9 @@ import (
 type fieldParent struct {
 	ref  string // "N G R"; empty when the parent is a direct object
 	kids pdfcpu_types.Array
+	// shared is the indirect /Kids array when it holds a child field; its
+	// parents count the fields sharing it.
+	shared *kidArray
 }
 
 // fieldPlace records the refs of one listed signature field and the arrays
@@ -58,8 +61,9 @@ type widgetGroup struct {
 // own /Kids (its widget refs) and each page's /Annots in page order (the
 // field's ref and its widget refs). Direct array elements are not counted.
 // A field repeated in the /Kids of any walked parent is reported, whichever
-// path the walk first reached it by. /Fields, each parent's /Kids, each
-// widget /Kids and each distinct /Annots array are scanned once, and a
+// path the walk first reached it by; an indirect /Kids array shared by several
+// parents is reported once, at its first parent. /Fields, each parent /Kids,
+// each widget /Kids and each distinct /Annots array are scanned once, and a
 // /Annots array shared by several pages (one indirect array, or one page
 // object listed more than once) is reported once, at its first page. Fields
 // sharing one widget-only /Kids array share its repeats, so the work does not
@@ -139,7 +143,11 @@ func countRepeatedRefs(doc *DocumentState, fields pdfcpu_types.Array, parents []
 		}
 	}
 	for _, par := range parents {
-		for _, r := range repeatsIn(par.kids, kidsLabel(par.ref)) {
+		label := kidsLabel(par.ref)
+		if par.shared != nil && len(par.shared.parents) > 1 {
+			label += fmt.Sprintf(" (shared by %d fields)", len(par.shared.parents))
+		}
+		for _, r := range repeatsIn(par.kids, label) {
 			if i, ok := byRef[r.key]; ok {
 				add(i, r.RepeatedRef)
 			}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"reflect"
 	"strings"
 	"time"
 
@@ -157,7 +158,9 @@ type RepeatedRef struct {
 	// In names the array: "/AcroForm /Fields", "/Kids of N G R" (or "/Kids of
 	// a direct field") or "/Annots of page N" (1-based, as dump pages numbers
 	// pages). A /Annots array shared by several pages is reported once, as
-	// "/Annots of page N (shared by K pages)" with N its first page.
+	// "/Annots of page N (shared by K pages)" with N its first page, and an
+	// indirect /Kids array shared by several parent fields as "/Kids of N G R
+	// (shared by K fields)" with N G R its first parent.
 	In string `json:"in"`
 	// Count is the number of times Ref appears in the array.
 	Count int `json:"count"`
@@ -271,6 +274,33 @@ type sigWalk struct {
 	digests map[[sha256.Size]byte]pkcs1Decode
 	// rsaExps counts the rsa_sha1 exponentiations run, at most maxRSADecodes.
 	rsaExps int
+	// seen maps the object numbers of the indirect fields walked to the walk.
+	seen map[int]*fieldVisit
+	// listed holds the signature fields already listed.
+	listed map[fieldKey]bool
+	// directKids holds the parent fields whose direct /Kids array is already
+	// in the walk's parents.
+	directKids map[fieldKey]bool
+}
+
+// fieldVisit is the shallowest walk of one indirect field so far.
+type fieldVisit struct {
+	depth   int
+	cut     bool // the depth guard stopped part of the walk below the field
+	walking bool // the walk below the field has not returned yet
+}
+
+// fieldKey identifies a field: by ref when indirect, else by its dict.
+type fieldKey struct {
+	ref objGenKey
+	ptr uintptr
+}
+
+func fieldKeyOf(ref *pdfcpu_types.IndirectRef, d pdfcpu_types.Dict) fieldKey {
+	if ref != nil {
+		return fieldKey{ref: objGenOf(*ref)}
+	}
+	return fieldKey{ptr: reflect.ValueOf(d).Pointer()}
 }
 
 // kidArray is what expanding one indirect /Kids or /Fields array found.
@@ -282,6 +312,10 @@ type kidArray struct {
 	// are at most two per depth (Sig and not Sig), and a later one needs a
 	// smaller depth, so an array is walked at most 2*(maxNodeIDDepth+2) times.
 	walks []*kidWalk
+	// parents holds the distinct fields whose /Kids is this array and that
+	// hold a child field through it; the first is the one in the walk's
+	// parents.
+	parents map[fieldKey]bool
 }
 
 // kidWalk is one expansion of a kidArray that holds a child field.
@@ -321,8 +355,13 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 	if acro == nil {
 		return sigs
 	}
-	hr := &sigWalk{kidArrays: map[int]*kidArray{}, digests: map[[sha256.Size]byte]pkcs1Decode{}}
-	seen := map[int]bool{}
+	hr := &sigWalk{
+		kidArrays:  map[int]*kidArray{},
+		digests:    map[[sha256.Size]byte]pkcs1Decode{},
+		seen:       map[int]*fieldVisit{},
+		listed:     map[fieldKey]bool{},
+		directKids: map[fieldKey]bool{},
+	}
 	fields := dereferenceArray(doc, acro["Fields"])
 	top := &kidWalk{depth: -1}
 	if ref, ok := acro["Fields"].(pdfcpu_types.IndirectRef); ok && fields != nil {
@@ -341,7 +380,7 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 	var places []fieldPlace
 	var parents []fieldParent
 	for _, elem := range fields {
-		if walkSignatureField(doc, hr, elem, "", "", 0, seen, &sigs, &places, &parents, sink) {
+		if walkSignatureField(doc, hr, elem, "", "", 0, &sigs, &places, &parents, sink) {
 			top.cut = true
 		}
 	}
@@ -356,29 +395,42 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 // recurse into, while /T-less kids are widget annotations of THIS field.
 // Terminal fields whose effective /FT is Sig are appended to out, where they
 // are referenced to places, and, when sink is non-nil, their export bytes to
-// sink, all at the same index. Every walked field that has child fields is
-// added to parents with its /Kids. seen holds the object numbers of the
-// fields already walked and hr.kidArrays those of the indirect /Kids arrays
-// already expanded: a field reached a second time, through a /Kids cycle or a
-// repeated reference, is not walked again. An array holding a child field is
-// walked again only when the new parent could list a field the earlier
-// expansions did not (see kidArray.covers), so a crafted field tree cannot
-// make the walk loop or grow exponentially; a direct child field reached
-// through several parents is listed under the first parent that lists it. A
-// later field sharing an expanded array that holds no child field takes the
-// widgets and kids recorded for it. It returns whether the depth guard
-// stopped part of the walk below obj.
-func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, seen map[int]bool, out *[]SignatureField, places *[]fieldPlace, parents *[]fieldParent, sink *[]SignatureBytes) (cut bool) {
+// sink, all at the same index; a field already listed is not listed again.
+// Every walked field that has child fields is added to parents with its
+// /Kids, once per /Kids array. hr.seen holds the indirect fields already
+// walked: one reached again, through a /Kids cycle or a repeated reference, is
+// walked again only when the depth guard cut its earlier walk and it is now
+// reached at a smaller depth, so each field is walked at most maxNodeIDDepth+1
+// times. hr.kidArrays holds the indirect /Kids arrays already expanded. An
+// array holding a child field is walked again only when the new parent could
+// list a field the earlier expansions did not (see kidArray.covers), so a
+// crafted field tree cannot make the walk loop or grow exponentially; a
+// direct child field reached through several parents is listed under the
+// first parent that lists it. A later field sharing an expanded array that
+// holds no child field takes the widgets and kids recorded for it. It returns
+// whether the depth guard stopped part of the walk below obj, here or in an
+// earlier walk of a field it skipped.
+func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, out *[]SignatureField, places *[]fieldPlace, parents *[]fieldParent, sink *[]SignatureBytes) (cut bool) {
 	if depth > maxNodeIDDepth {
 		return true
 	}
 	fieldNodeID, fieldRef := "", ""
 	var place fieldPlace
 	if ref, ok := obj.(pdfcpu_types.IndirectRef); ok {
-		if seen[ref.ObjectNumber.Value()] {
-			return false
+		v := hr.seen[ref.ObjectNumber.Value()]
+		if v == nil {
+			v = &fieldVisit{}
+			hr.seen[ref.ObjectNumber.Value()] = v
+		} else if v.walking {
+			// A field reached again inside its own walk is reported cut, so
+			// the expansions on the way are not taken to cover a shallower
+			// parent.
+			return true
+		} else if !v.cut || depth >= v.depth {
+			return v.cut
 		}
-		seen[ref.ObjectNumber.Value()] = true
+		v.depth, v.walking = depth, true
+		defer func() { v.cut, v.walking = cut, false }()
 		fieldNodeID = nodeIDFromRef(ref)
 		fieldRef = refString(ref)
 		place.ref = &ref
@@ -387,6 +439,7 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	if d == nil {
 		return false
 	}
+	key := fieldKeyOf(place.ref, d)
 
 	name := parentName
 	if t := textStringOrRaw(dereference(doc, d["T"])); t != "" {
@@ -409,12 +462,13 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	// parent's effective /FT and depth. A field whose array holds no child
 	// field reuses the widgets found by the first expansion.
 	var kids pdfcpu_types.Array
-	var fresh, reused *kidArray
+	var fresh, reused, parentOf *kidArray
 	var walk *kidWalk
 	if ref, ok := d["Kids"].(pdfcpu_types.IndirectRef); !ok {
 		kids = dereferenceArray(doc, d["Kids"])
 	} else if reused = hr.kidArrays[ref.ObjectNumber.Value()]; reused != nil {
 		if reused.hasChild {
+			parentOf = reused
 			covered, c := reused.covers(ft == "Sig", depth)
 			if covered {
 				recursed, cut = true, c
@@ -427,6 +481,7 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	} else if kids = dereferenceArray(doc, d["Kids"]); kids != nil {
 		fresh = &kidArray{hasChild: holdsChildField(doc, kids), kids: kids}
 		if fresh.hasChild {
+			parentOf = fresh
 			walk = &kidWalk{sig: ft == "Sig", depth: depth}
 			fresh.walks = []*kidWalk{walk}
 		}
@@ -438,7 +493,7 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 			continue
 		}
 		if _, hasT := kd["T"]; hasT {
-			if walkSignatureField(doc, hr, kid, name, ft, depth+1, seen, out, places, parents, sink) {
+			if walkSignatureField(doc, hr, kid, name, ft, depth+1, out, places, parents, sink) {
 				cut = true
 			}
 			recursed = true
@@ -458,11 +513,24 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 		place.shared = reused
 	}
 	if recursed {
-		*parents = append(*parents, fieldParent{ref: fieldRef, kids: kids})
+		// Each /Kids array is in parents once: an indirect one holding a child
+		// field with the first parent reaching it, a direct one with its field.
+		switch {
+		case parentOf != nil:
+			if parentOf.parents == nil {
+				parentOf.parents = map[fieldKey]bool{}
+				*parents = append(*parents, fieldParent{ref: fieldRef, kids: parentOf.kids, shared: parentOf})
+			}
+			parentOf.parents[key] = true
+		case !hr.directKids[key]:
+			hr.directKids[key] = true
+			*parents = append(*parents, fieldParent{ref: fieldRef, kids: kids})
+		}
 	}
-	if recursed || ft != "Sig" {
+	if recursed || ft != "Sig" || hr.listed[key] {
 		return cut
 	}
+	hr.listed[key] = true
 	place.kids = kids
 	var sb *SignatureBytes
 	if sink != nil {

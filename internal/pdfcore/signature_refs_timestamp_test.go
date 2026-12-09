@@ -665,6 +665,170 @@ func TestGetSignatures_SharedKidsArrayCutByDepthWalkedAgainShallower(t *testing.
 	}
 }
 
+// chainFields returns n indirect fields from base, each the only kid of the
+// one before, the last with lastKids as /Kids. Field i sits at depth i when
+// /AcroForm /Fields lists the first.
+func chainFields(base, n int, lastKids string) []rawObj {
+	var objs []rawObj
+	for i := 0; i < n; i++ {
+		kids := fmt.Sprintf("[%d 0 R]", base+i+1)
+		if i == n-1 {
+			kids = lastKids
+		}
+		objs = append(objs, rawObj{base + i, fmt.Sprintf("<< /T (c%d) /Kids %s >>", i, kids)})
+	}
+	return objs
+}
+
+func TestGetSignatures_FieldCutDeepWalkedAgainShallower(t *testing.T) {
+	// A chain reaches field x at depth maxNodeIDDepth, so its child s is cut;
+	// /Fields then reaches x at depth 0, where s is within the limit.
+	const base = 100
+	objs := []rawObj{
+		{1, fmt.Sprintf("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%d 0 R 5 0 R] >> >>", base)},
+		{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		{5, "<< /T (x) /Kids [6 0 R] >>"},
+		{6, "<< /T (s) /FT /Sig >>"},
+	}
+	objs = append(objs, chainFields(base, maxNodeIDDepth, "[5 0 R]")...)
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	if names := sigFieldNames(t, ins); !reflect.DeepEqual(names, []string{"x.s"}) {
+		t.Errorf("listed fields = %q, want [x.s]", names)
+	}
+}
+
+func TestGetSignatures_SharedKidsArraySkippingCutFieldStaysCut(t *testing.T) {
+	// Field x is first walked at depth maxNodeIDDepth through c63, so its
+	// child s is cut. Field q at depth maxNodeIDDepth-1 expands array 20,
+	// which reaches x at the same depth and skips it. Parent p at depth 0
+	// shares array 20, which must still be expanded for p to reach x at
+	// depth 1 and list s.
+	const base = 100
+	const last = maxNodeIDDepth - 2
+	objs := []rawObj{
+		{1, fmt.Sprintf("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%d 0 R 7 0 R] >> >>", base)},
+		{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		{4, "<< /T (c63) /Kids [5 0 R] >>"},
+		{5, "<< /T (x) /Kids [6 0 R] >>"},
+		{6, "<< /T (s) /FT /Sig >>"},
+		{7, "<< /T (p) /Kids 20 0 R >>"},
+		{8, "<< /T (q) /Kids 20 0 R >>"},
+		{20, "[5 0 R]"},
+	}
+	objs = append(objs, chainFields(base, last+1, "[4 0 R 8 0 R]")...)
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	if names := sigFieldNames(t, ins); !reflect.DeepEqual(names, []string{"p.x.s"}) {
+		t.Errorf("listed fields = %q, want [p.x.s]", names)
+	}
+}
+
+func TestGetSignatures_FieldWalkedAgainListsNoFieldTwice(t *testing.T) {
+	// Field x is first reached at depth maxNodeIDDepth-2: its direct child d
+	// and indirect child e are listed, y.z.s is cut. Reached again at depth
+	// 0, x is walked again and lists only s.
+	const base = 100
+	const xDepth = maxNodeIDDepth - 2
+	objs := []rawObj{
+		{1, fmt.Sprintf("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%d 0 R 5 0 R] >> >>", base)},
+		{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		{5, "<< /T (x) /Kids [<< /T (d) /FT /Sig >> 6 0 R 7 0 R] >>"},
+		{6, "<< /T (e) /FT /Sig >>"},
+		{7, "<< /T (y) /Kids [8 0 R] >>"},
+		{8, "<< /T (z) /Kids [9 0 R] >>"},
+		{9, "<< /T (s) /FT /Sig >>"},
+	}
+	objs = append(objs, chainFields(base, xDepth, "[5 0 R]")...)
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	names := sigFieldNames(t, ins)
+	var prefix strings.Builder
+	for i := 0; i < xDepth; i++ {
+		fmt.Fprintf(&prefix, "c%d.", i)
+	}
+	want := []string{prefix.String() + "x.d", prefix.String() + "x.e", "x.y.z.s"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("listed fields = %q, want %q", names, want)
+	}
+}
+
+func TestGetSignatures_SharedKidsArrayRepeatsReportedOnce(t *testing.T) {
+	// Array 10 holds child field 7 twice. Its repeat is reported once
+	// whichever parents reach it and however often it is expanded.
+	cases := []struct {
+		name    string
+		fields  string
+		wantIn  string
+		parents []rawObj
+	}{
+		{
+			name:    "one parent",
+			fields:  "[4 0 R]",
+			wantIn:  "/Kids of 4 0 R",
+			parents: []rawObj{{4, "<< /T (a) /Kids 10 0 R >>"}},
+		},
+		{
+			name:   "three parents, one with /FT /Sig",
+			fields: "[4 0 R 5 0 R 6 0 R]",
+			wantIn: "/Kids of 4 0 R (shared by 3 fields)",
+			parents: []rawObj{
+				{4, "<< /T (a) /Kids 10 0 R >>"},
+				{5, "<< /T (b) /FT /Sig /Kids 10 0 R >>"},
+				{6, "<< /T (c) /Kids 10 0 R >>"},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			objs := []rawObj{
+				{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields " + tc.fields + " >> >>"},
+				{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+				{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+				{7, "<< /T (s) /FT /Sig >>"},
+				{10, "[7 0 R 7 0 R]"},
+			}
+			ins, _ := openUnvalidated(t, rawPDF(append(objs, tc.parents...)...))
+			list, err := ins.GetSignatures("raw")
+			if err != nil {
+				t.Fatalf("GetSignatures: %v", err)
+			}
+			if len(list.Signatures) != 1 {
+				t.Fatalf("%d signature fields, want 1", len(list.Signatures))
+			}
+			want := []RepeatedRef{{"7 0 R", tc.wantIn, 2}}
+			if got := list.Signatures[0].RepeatedRefs; !reflect.DeepEqual(got, want) {
+				t.Errorf("RepeatedRefs = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestGetSignatures_DirectKidsOfReexpandedParentReportedOnce(t *testing.T) {
+	// Direct parent d sits in array 10, expanded under a and again under the
+	// /FT /Sig parent b; d's direct /Kids repeat field 7 once.
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		rawObj{4, "<< /T (a) /Kids 10 0 R >>"},
+		rawObj{5, "<< /T (b) /FT /Sig /Kids 10 0 R >>"},
+		rawObj{7, "<< /T (s) /FT /Sig >>"},
+		rawObj{10, "[<< /T (d) /Kids [7 0 R 7 0 R] >>]"},
+	))
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if len(list.Signatures) != 1 {
+		t.Fatalf("%d signature fields, want 1", len(list.Signatures))
+	}
+	want := []RepeatedRef{{"7 0 R", "/Kids of a direct field", 2}}
+	if got := list.Signatures[0].RepeatedRefs; !reflect.DeepEqual(got, want) {
+		t.Errorf("RepeatedRefs = %+v, want %+v", got, want)
+	}
+}
+
 func TestGetSignatures_ManyFieldsSharingLargeWidgetKidsArray(t *testing.T) {
 	// 2000 fields share one /Kids array of 2000 widgets, each widget listed
 	// twice in the page /Annots and the first also twice in the /Kids. Each
