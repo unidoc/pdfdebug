@@ -172,6 +172,18 @@ func printSignaturesPlain(out io.Writer, sigs []pdfcore.SignatureField) error {
 		}
 		w.Heading(fmt.Sprintf("Signature field %d of %d", i+1, len(sigs)))
 		w.Add("Field", asciiSafe(dashIfEmpty(s.FieldName)))
+		// Printed before Status: the unsigned branch ends right after it.
+		if s.FieldRef != "" {
+			w.Add("Field ref", s.FieldRef)
+		} else {
+			w.Add("Field ref", "(direct)")
+		}
+		for _, r := range s.RepeatedRefs {
+			w.Addf("Repeated ref", "%s appears %d times in %s", r.Ref, r.Count, r.In)
+		}
+		if s.RepeatedRefsOmitted > 0 {
+			w.Addf("Repeated ref", "%d more not listed", s.RepeatedRefsOmitted)
+		}
 		if !s.Signed {
 			w.Add("Status", "unsigned (placeholder field, no /V)")
 			continue
@@ -213,10 +225,33 @@ func printSignaturesPlain(out io.Writer, sigs []pdfcore.SignatureField) error {
 			w.Add("Signer", "(not identified)")
 		}
 		if s.DigestAlgorithm != "" {
-			w.Add("Digest algorithm", s.DigestAlgorithm)
+			// On a document timestamp this is the SignerInfo digest, which is
+			// not the TSTInfo imprint algorithm.
+			if s.Type == "document-timestamp" {
+				w.Add("SignerInfo digest", s.DigestAlgorithm)
+			} else {
+				w.Add("Digest algorithm", s.DigestAlgorithm)
+			}
 		}
 		if s.SignatureAlgorithm != "" {
 			w.Add("Signature algorithm", s.SignatureAlgorithm)
+		}
+		if ts := s.Timestamp; ts != nil {
+			w.Add("Imprint algorithm", asciiSafe(ts.MessageImprintAlgorithm))
+			if ts.GenTime != "" {
+				w.Add("Timestamp time", asciiSafe(ts.GenTime+" (raw "+ts.GenTimeRaw+")"))
+			} else {
+				w.Add("Timestamp time", asciiSafe(ts.GenTimeRaw))
+			}
+			if ts.TSA != "" {
+				w.Add("TSA", asciiSafe(ts.TSA))
+			}
+		}
+		if s.ContentsLength != nil {
+			w.Addf("/Contents length", "%d bytes", *s.ContentsLength)
+		}
+		if s.CMSDeclaredLength != nil {
+			w.Addf("CMS declared length", "%d bytes", *s.CMSDeclaredLength)
 		}
 		if s.CMSEncoding != "" {
 			enc := s.CMSEncoding

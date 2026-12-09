@@ -149,6 +149,90 @@ certificate. Only URI names are listed, and in a CRL distribution point the
 list stops at the first name that is not a URI. The Signatures panel shows the
 same rows in the expanded certificate chain.
 
+Every field, signed or not, starts with a `Field ref:` line giving the field
+object's ref (`7 0 R`, or `(direct)` for a field written inline), and a
+`Repeated ref:` line for each ref that is listed more than once in one array,
+for example `Repeated ref: 7 0 R appears 2 times in /AcroForm /Fields`. The
+arrays counted are the top-level `/AcroForm /Fields`, the parent field's
+`/Kids`, the field's own `/Kids` (for its widgets) and each page's `/Annots`
+(`/Annots of page 3`, numbered as `dump pages` numbers pages). A `/Annots`
+array shared by several pages, either one indirect array or one page object
+listed more than once in the page tree, is reported once at its first page as
+`/Annots of page 3 (shared by 40 pages)`. In the same way an indirect `/Kids`
+array shared by several parent fields is reported once, at its first parent,
+as `/Kids of 5 0 R (shared by 3 fields)`. Only listed signature fields and
+their widgets are counted, and only repeats inside one array: a field listed
+twice is still one entry. A field lists at most 32 repeats; the rest are
+counted in one `Repeated ref: 12 more not listed` line. In `--json` these are
+`fieldRef` (always present, `""` for a direct field), `repeatedRefs`
+(`[{"ref": "7 0 R", "in": "/AcroForm /Fields", "count": 2}]`, absent when
+nothing repeats) and `repeatedRefsOmitted` (absent when nothing was left
+out). The Signatures panel shows the same rows, the repeats in amber, and
+marks the tab.
+
+For CMS and `adbe.x509.rsa_sha1` signatures, `/Contents length:` is the
+decoded `/Contents` size, padding included (`contentsLength` in `--json`). CMS
+signatures also get `CMS declared length:`, the header plus the length the
+first element declares (`cmsDeclaredLength`), read before the CMS is parsed,
+so it is there when the parse fails. It is absent for a BER token with an
+indefinite top-level length, for a header that does not read and for a
+`/Contents` whose first element is not a SEQUENCE (`0x30`), such as one of
+only padding. When the
+declared length is larger than `/Contents`, a note says
+`CMS declares 4562 bytes but /Contents holds 4096; the CMS is cut short`,
+which is what a timestamp token truncated to its reserved space looks like.
+
+For `adbe.x509.rsa_sha1`, `/Cert` may be one string or an array of strings.
+`/Cert[0]` is the signer (ISO 32000-1 Table 252); when it does not read, the
+signer is `(not identified)` with the note
+`signer certificate /Cert[0] not read`, and the certificates that did read are
+still listed. Each array element that does not read gets a
+`/Cert[i] not read: <reason>` note (at most 16, then a count). Only the
+first 32 array elements are read and listed; a longer array gets the note
+`/Cert has N elements; only the first 32 were read`. The
+`Digest algorithm:` of an rsa_sha1 signature comes from the PKCS#1 DigestInfo:
+`/Contents` (a DER OCTET STRING, then zero padding) is decoded with the
+`/Cert[0]` public key and the DigestInfo algorithm OID is shown, or the
+dotted OID when it has no name. Only the algorithm is read; the recovered
+digest is not shown or compared with anything. When it cannot be read, a note
+starting `digest algorithm not read:` says why (the key is not RSA, the
+modulus is over 16384 bits or the exponent over 2^31-1, the signature length
+does not match the modulus, the padding is not a PKCS#1 v1.5 type 1 block, the
+DigestInfo algorithm parameters are neither NULL nor absent, and so on). At
+most 256 decodes per document run the RSA exponentiation; a decode refused
+before it (a `/Contents` that is not an OCTET STRING, a key that is not RSA,
+a length mismatch) does not count. Fields sharing a `/Cert[0]` and
+`/Contents` pair reuse its result, and each field past the limit gets
+`digest algorithm not read: the limit of 256 rsa_sha1 decodes per document was reached`. When
+non-zero bytes follow the OCTET STRING, a note such as
+`4 bytes after the PKCS#1 signature at /Contents offset 260 contain non-zero data`
+gives the offset of the first byte after it and the count from there through
+the last non-zero byte, the same rule as `Trailing bytes:` for CMS.
+
+An `ETSI.RFC3161` document timestamp shows its CMS digest as
+`SignerInfo digest:` instead of `Digest algorithm:`, because that is the
+TSA's own SignerInfo digest and often differs from the hash that was
+timestamped. The TSTInfo inside the token adds `Imprint algorithm:` (the
+messageImprint hash), `Timestamp time:` (genTime, as RFC 3339 UTC with the
+raw value after it, or the raw value alone when it does not parse) and `TSA:`
+(the tsa name when the token has one: a DN, or `email:`, `dns:` or `uri:` plus
+the value). In `--json`, `digestAlgorithm` keeps its meaning and `timestamp`
+carries `messageImprintAlgorithm`, `genTimeRaw`, `genTime` and `tsa` (omitted
+when absent). `genTimeRaw` is the GeneralizedTime as written. `genTime` is the
+same instant in RFC 3339 UTC, with any fraction of a second written with `.`
+and without trailing zeros, so for a DER genTime it has the raw digits
+(`20261026081530.5Z` gives `2026-10-26T08:15:30.5Z`); it is `""` when the raw
+value does not parse. A genTime that parses but is not in the DER form RFC 3161
+requires (a `,` fraction, or trailing zeros as in `20240102150405.120Z`) keeps
+`genTime` and gets the note
+`genTime is not in DER form (YYYYMMDDHHMMSS, an optional '.' fraction without trailing zeros, then Z)`.
+A fraction longer than 9 digits is cut to nanoseconds in `genTime`, with the
+note `genTime fraction has 10 digits; genTime is cut to nanoseconds (9 digits)`.
+An encapsulated content that is not TSTInfo, a detached TSTInfo
+and a TSTInfo that does not parse as DER give a note instead.
+`openssl ts -reply -token_in -in tok.der -token_out -text` on a token written
+with `--export-cms tok.der` prints the same facts.
+
 `--export-cms FILE` writes the signature's CMS to FILE: the decoded
 `/Contents` bytes from the start through the end of the CMS element, in the
 encoding found, so a BER signature stays BER. The zero padding after the

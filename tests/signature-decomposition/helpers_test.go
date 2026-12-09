@@ -51,6 +51,21 @@
 //	  trailingGap          number  bytes past the signed range when not covered
 //	  holeMatchesContents  bool    excluded span == /Contents extent
 //	  coverageError        string  malformed-/ByteRange degradation
+//	  fieldRef             string  "N G R" of the field object; "" when direct
+//	  repeatedRefs         array   [{ref, in, count}] for a ref listed more than
+//	                               once in /AcroForm /Fields, a /Kids array or
+//	                               a page /Annots; absent when none; a /Annots
+//	                               shared by K pages is one entry labelled
+//	                               "/Annots of page N (shared by K pages)";
+//	                               at most 32 per field
+//	  repeatedRefsOmitted  number  repeats past the cap; absent when none
+//	  contentsLength       number  decoded /Contents bytes, padding included
+//	  cmsDeclaredLength    number  header + declared length of the first CMS
+//	                               element; absent for rsa_sha1 or an
+//	                               indefinite or unreadable header
+//	  timestamp            object  ETSI.RFC3161 only: messageImprintAlgorithm,
+//	                               genTimeRaw, genTime, tsa (omitempty)
+//	digestAlgorithm is read from the PKCS#1 DigestInfo for adbe.x509.rsa_sha1.
 //	CertInfo: { subject, issuer, serial, notBefore, notAfter } strings, plus
 //	  keyUsage, crlDistributionPoints, ocspServers, caIssuers (string arrays)
 //	  and extKeyUsage ([{oid, name}]), each null when the extension is absent.

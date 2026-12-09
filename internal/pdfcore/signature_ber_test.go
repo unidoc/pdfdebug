@@ -90,12 +90,19 @@ func TestGetSignatures_DERFixtureReportsDERAndIsOtherwiseUnchanged(t *testing.T)
 	signer.KeyUsage = []string{"digitalSignature"}
 	root := fixtureCert("Fixture Root CA", "77001")
 	root.KeyUsage = []string{"keyCertSign"}
+	payload := fixtureCMSPayload(t, "signed.pdf")
+	var ci asn1.RawValue
+	if _, err := asn1.Unmarshal(payload, &ci); err != nil {
+		t.Fatalf("signed.pdf CMS: %v", err)
+	}
+	contentsLen, declaredLen := len(payload), len(ci.FullBytes)
 	want := SignatureField{
 		FieldName:           "Sig1",
 		Signed:              true,
 		SignatureRef:        "5 0 R",
 		SignatureNodeID:     "obj:0:5",
 		FieldNodeID:         "obj:0:4",
+		FieldRef:            "4 0 R",
 		SubFilter:           "adbe.pkcs7.detached",
 		Type:                "signature",
 		SigningTimeRaw:      "D:20260101120000+00'00'",
@@ -113,6 +120,8 @@ func TestGetSignatures_DERFixtureReportsDERAndIsOtherwiseUnchanged(t *testing.T)
 		CoversWholeFile:     true,
 		HoleMatchesContents: true,
 		CMSEncoding:         "DER",
+		ContentsLength:      &contentsLen,
+		CMSDeclaredLength:   &declaredLen,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("signed.pdf decomposition\n got %+v\nwant %+v", got, want)
