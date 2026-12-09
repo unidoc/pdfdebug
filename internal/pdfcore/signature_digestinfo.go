@@ -23,11 +23,12 @@ const (
 	maxRSAExponent    = 1<<31 - 1
 )
 
-// maxRSADecodes caps the distinct rsa_sha1 decodes (signer certificate and
-// /Contents pairs) in one GetSignatures walk. One decode at the
+// maxRSADecodes caps the rsa_sha1 decodes that reach the modular
+// exponentiation in one GetSignatures walk. One exponentiation at the
 // maxRSAModulusBits and maxRSAExponent limits takes about 5 ms on an Apple
 // M-series core, so 256 of them hold the document lock for about 1.3 s.
-// Repeated pairs reuse the first decode and do not count.
+// Repeated signer certificate and /Contents pairs reuse the first decode, and
+// decodes refused before the exponentiation, do not count.
 const maxRSADecodes = 256
 
 // pkcs1Decode is one pkcs1DigestAlgorithm result.
@@ -48,8 +49,10 @@ type pkcs1DigestInfo struct {
 // key of cert and returns the DigestInfo algorithm OID. It reads the
 // algorithm only: the recovered digest is not compared with anything. notes
 // carries facts found on the way (bytes after the signature that hold non-zero
-// data); err says why the algorithm was not read.
-func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte) (oid asn1.ObjectIdentifier, notes []string, err error) {
+// data); err says why the algorithm was not read. exps, when non-nil, counts
+// the exponentiations run in the walk: at maxRSADecodes the decode stops
+// before exponentiating.
+func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte, exps *int) (oid asn1.ObjectIdentifier, notes []string, err error) {
 	var sig []byte
 	if len(contents) == 0 || contents[0] != asn1.TagOctetString {
 		return nil, nil, errors.New("/Contents is not a DER OCTET STRING")
@@ -93,6 +96,12 @@ func pkcs1DigestAlgorithm(cert *x509.Certificate, contents []byte) (oid asn1.Obj
 	s := new(big.Int).SetBytes(sig)
 	if s.Cmp(pub.N) >= 0 {
 		return nil, notes, errors.New("signature value is not below the modulus")
+	}
+	if exps != nil {
+		if *exps >= maxRSADecodes {
+			return nil, notes, fmt.Errorf("the limit of %d rsa_sha1 decodes per document was reached", maxRSADecodes)
+		}
+		*exps++
 	}
 	em := make([]byte, k)
 	new(big.Int).Exp(s, big.NewInt(int64(pub.E)), pub.N).FillBytes(em)

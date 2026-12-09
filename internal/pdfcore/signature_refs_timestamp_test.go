@@ -201,14 +201,14 @@ func TestPKCS1DigestAlgorithm(t *testing.T) {
 	octets := mustMarshal(t, sig)
 
 	t.Run("OCTET STRING with zero padding", func(t *testing.T) {
-		oid, notes, err := pkcs1DigestAlgorithm(cert, append(append([]byte{}, octets...), make([]byte, 64)...))
+		oid, notes, err := pkcs1DigestAlgorithm(cert, append(append([]byte{}, octets...), make([]byte, 64)...), nil)
 		if err != nil || algorithmName(oid) != "SHA-256" || len(notes) != 0 {
 			t.Errorf("= %v, %q, %v; want SHA-256, no notes, no error", oid, notes, err)
 		}
 	})
 	t.Run("one non-zero byte after the signature", func(t *testing.T) {
 		in := append(append([]byte{}, octets...), 5, 0, 0)
-		_, notes, err := pkcs1DigestAlgorithm(cert, in)
+		_, notes, err := pkcs1DigestAlgorithm(cert, in, nil)
 		want := "1 byte after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(octets)) + " contains non-zero data"
 		if err != nil || len(notes) != 1 || notes[0] != want {
 			t.Errorf("notes = %q, err = %v; want [%q]", notes, err, want)
@@ -216,7 +216,7 @@ func TestPKCS1DigestAlgorithm(t *testing.T) {
 	})
 	t.Run("non-zero bytes after the signature", func(t *testing.T) {
 		in := append(append([]byte{}, octets...), 0, 7, 0, 9, 0)
-		_, notes, err := pkcs1DigestAlgorithm(cert, in)
+		_, notes, err := pkcs1DigestAlgorithm(cert, in, nil)
 		want := "4 bytes after the PKCS#1 signature at /Contents offset " + strconv.Itoa(len(octets)) + " contain non-zero data"
 		if err != nil || len(notes) != 1 || notes[0] != want {
 			t.Errorf("notes = %q, err = %v; want [%q]", notes, err, want)
@@ -252,7 +252,7 @@ func TestPKCS1DigestAlgorithm(t *testing.T) {
 	}
 	for _, tc := range bad {
 		t.Run(tc.name, func(t *testing.T) {
-			oid, _, err := pkcs1DigestAlgorithm(tc.cert, tc.contents)
+			oid, _, err := pkcs1DigestAlgorithm(tc.cert, tc.contents, nil)
 			if err == nil || err.Error() != tc.want {
 				t.Errorf("= %v, %v; want error %q", oid, err, tc.want)
 			}
@@ -593,6 +593,78 @@ func TestGetSignatures_SharedWidgetKidsArrayRepeatsOnEachField(t *testing.T) {
 	}
 }
 
+func sigFieldNames(t *testing.T, ins *Inspector) []string {
+	t.Helper()
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	names := []string{}
+	for _, f := range list.Signatures {
+		names = append(names, f.FieldName)
+	}
+	return names
+}
+
+func TestGetSignatures_SharedKidsArrayWalkedAgainUnderSigParent(t *testing.T) {
+	// The first parent has no /FT, so the direct child inherits none; the
+	// second parent's /FT /Sig makes the same child a signature field.
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		rawObj{4, "<< /T (a) /Kids 20 0 R >>"},
+		rawObj{5, "<< /T (b) /FT /Sig /Kids 20 0 R >>"},
+		rawObj{20, "[<< /T (s) >>]"},
+	))
+	if names := sigFieldNames(t, ins); !reflect.DeepEqual(names, []string{"b.s"}) {
+		t.Errorf("listed fields = %q, want [b.s]", names)
+	}
+}
+
+func TestGetSignatures_SharedKidsArrayListedUnderFirstSigParent(t *testing.T) {
+	// Both parents give the direct child /FT /Sig: it is listed once, under
+	// the first parent, and a later non-Sig parent adds nothing.
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		rawObj{4, "<< /T (a) /FT /Sig /Kids 20 0 R >>"},
+		rawObj{5, "<< /T (b) /FT /Sig /Kids 20 0 R >>"},
+		rawObj{6, "<< /T (c) /Kids 20 0 R >>"},
+		rawObj{20, "[<< /T (s) >>]"},
+	))
+	if names := sigFieldNames(t, ins); !reflect.DeepEqual(names, []string{"a.s"}) {
+		t.Errorf("listed fields = %q, want [a.s]", names)
+	}
+}
+
+func TestGetSignatures_SharedKidsArrayCutByDepthWalkedAgainShallower(t *testing.T) {
+	// A chain of maxNodeIDDepth+1 fields reaches the shared array first, so
+	// its child sits past the depth limit; a top-level parent sharing the
+	// array reaches the same child within the limit.
+	const chain = maxNodeIDDepth + 1
+	const base = 100
+	objs := []rawObj{
+		{1, fmt.Sprintf("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%d 0 R 5 0 R] >> >>", base)},
+		{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		{5, "<< /T (p) /FT /Sig /Kids 20 0 R >>"},
+		{20, "[<< /T (s) >>]"},
+	}
+	for i := 0; i < chain; i++ {
+		kids := fmt.Sprintf("[%d 0 R]", base+i+1)
+		if i == chain-1 {
+			kids = "20 0 R"
+		}
+		objs = append(objs, rawObj{base + i, fmt.Sprintf("<< /T (c%d) /FT /Sig /Kids %s >>", i, kids)})
+	}
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	if names := sigFieldNames(t, ins); !reflect.DeepEqual(names, []string{"p.s"}) {
+		t.Errorf("listed fields = %q, want [p.s]", names)
+	}
+}
+
 func TestGetSignatures_ManyFieldsSharingLargeWidgetKidsArray(t *testing.T) {
 	// 2000 fields share one /Kids array of 2000 widgets, each widget listed
 	// twice in the page /Annots and the first also twice in the /Kids. Each
@@ -729,6 +801,96 @@ func TestGetSignatures_RSASHA1DecodeLimitPerDocument(t *testing.T) {
 		if f.DigestAlgorithm != "SHA-256" || containsString(f.Notes, limit) {
 			t.Errorf("%s: digestAlgorithm %q, notes %q; want SHA-256 and no limit note", f.FieldName, f.DigestAlgorithm, f.Notes)
 		}
+	}
+}
+
+func TestGetSignatures_RSASHA1DecodeLimitSkipsCheapFailures(t *testing.T) {
+	// maxRSADecodes fields whose /Contents is not an OCTET STRING fail before
+	// any exponentiation, so they do not use up the limit: a valid signature
+	// after them still has its digest algorithm read.
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := digestTestCert(t, key, &key.PublicKey)
+	d := sha256.Sum256([]byte("signed range"))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, d[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fieldBase, sigBase = 10, 10000
+	n := maxRSADecodes
+	var fields strings.Builder
+	objs := []rawObj{{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"}, {3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"}}
+	for i := 0; i <= n; i++ {
+		contents := mustMarshal(t, sig)
+		if i < n {
+			contents = []byte(fmt.Sprintf("\x30junk%d", i))
+		}
+		fmt.Fprintf(&fields, "%d 0 R ", fieldBase+i)
+		objs = append(objs,
+			rawObj{fieldBase + i, fmt.Sprintf("<< /T (f%d) /FT /Sig /V %d 0 R >>", i, sigBase+i)},
+			rawObj{sigBase + i, fmt.Sprintf("<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.x509.rsa_sha1 /Cert <%X> /Contents <%X> >>", cert.Raw, contents)})
+	}
+	objs = append(objs, rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [" + fields.String() + "] >> >>"})
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if len(list.Signatures) != n+1 {
+		t.Fatalf("listed %d fields, want %d", len(list.Signatures), n+1)
+	}
+	notOctets := digestNotRead + "/Contents is not a DER OCTET STRING"
+	for _, f := range list.Signatures[:n] {
+		if !containsString(f.Notes, notOctets) {
+			t.Fatalf("%s: notes %q, want %q", f.FieldName, f.Notes, notOctets)
+		}
+	}
+	if f := list.Signatures[n]; f.DigestAlgorithm != "SHA-256" {
+		t.Errorf("%s: digestAlgorithm %q, notes %q; want SHA-256", f.FieldName, f.DigestAlgorithm, f.Notes)
+	}
+}
+
+func TestGetSignatures_RSASHA1CertArrayElementsCapped(t *testing.T) {
+	// 1000 copies of one certificate: only the first maxCertElements are read
+	// and listed, with one note counting the array; /Cert[0] is the signer.
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := digestTestCert(t, key, &key.PublicKey)
+	d := sha256.Sum256([]byte("signed range"))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, d[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = 1000
+	elem := fmt.Sprintf("<%X> ", cert.Raw)
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		rawObj{4, "<< /T (s) /FT /Sig /V 5 0 R >>"},
+		rawObj{5, fmt.Sprintf("<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.x509.rsa_sha1 /Cert [%s] /Contents <%X> >>", strings.Repeat(elem, total), mustMarshal(t, sig))},
+	))
+	list, sb, err := ins.GetSignatureBytes("raw")
+	if err != nil {
+		t.Fatalf("GetSignatureBytes: %v", err)
+	}
+	if len(list.Signatures) != 1 {
+		t.Fatalf("listed %d fields, want 1", len(list.Signatures))
+	}
+	f := list.Signatures[0]
+	if len(f.Certificates) != maxCertElements || len(sb[0].Certificates) != maxCertElements {
+		t.Errorf("%d certificates, %d exported; want %d", len(f.Certificates), len(sb[0].Certificates), maxCertElements)
+	}
+	note := fmt.Sprintf("/Cert has %d elements; only the first %d were read", total, maxCertElements)
+	if !containsString(f.Notes, note) {
+		t.Errorf("notes %q, want %q", f.Notes, note)
+	}
+	if !f.SignerIdentified || f.DigestAlgorithm != "SHA-256" {
+		t.Errorf("signerIdentified %v, digestAlgorithm %q; want true, SHA-256", f.SignerIdentified, f.DigestAlgorithm)
 	}
 }
 

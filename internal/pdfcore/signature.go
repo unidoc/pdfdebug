@@ -267,8 +267,10 @@ type sigWalk struct {
 	kidArrays map[int]*kidArray
 	// digests caches rsa_sha1 DigestInfo decodes by signer certificate and
 	// /Contents, so many fields sharing one signature pay for one
-	// exponentiation. It holds at most maxRSADecodes entries.
+	// exponentiation.
 	digests map[[sha256.Size]byte]pkcs1Decode
+	// rsaExps counts the rsa_sha1 exponentiations run, at most maxRSADecodes.
+	rsaExps int
 }
 
 // kidArray is what expanding one indirect /Kids or /Fields array found.
@@ -276,6 +278,34 @@ type kidArray struct {
 	hasChild bool                       // an element is a dict with /T
 	kids     pdfcpu_types.Array         // the array's elements
 	widgets  []pdfcpu_types.IndirectRef // indirect /T-less dict elements
+	// walks lists the expansions of an array that holds a child field. There
+	// are at most two per depth (Sig and not Sig), and a later one needs a
+	// smaller depth, so an array is walked at most 2*(maxNodeIDDepth+2) times.
+	walks []*kidWalk
+}
+
+// kidWalk is one expansion of a kidArray that holds a child field.
+type kidWalk struct {
+	sig   bool // the effective /FT given to the elements was Sig
+	depth int  // the depth of the parent field; -1 for /AcroForm /Fields
+	cut   bool // the depth guard stopped part of the expansion
+}
+
+// covers reports whether an earlier expansion already found every signature
+// field that expanding the array again under a parent at depth with
+// effective /FT Sig (sig) would find, apart from the parent's name. A Sig
+// expansion covers a non-Sig one: only Sig inheritance changes which elements
+// are listed. An expansion the depth guard cut covers only a parent at the
+// same depth or deeper. cut is whether the covering expansion was cut.
+func (ka *kidArray) covers(sig bool, depth int) (covered, cut bool) {
+	cut = true
+	for _, w := range ka.walks {
+		if (w.sig || !sig) && (!w.cut || w.depth <= depth) {
+			covered = true
+			cut = cut && w.cut
+		}
+	}
+	return covered, covered && cut
 }
 
 // collectSignatures walks /AcroForm /Fields in document order. When sink is
@@ -294,9 +324,12 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 	hr := &sigWalk{kidArrays: map[int]*kidArray{}, digests: map[[sha256.Size]byte]pkcs1Decode{}}
 	seen := map[int]bool{}
 	fields := dereferenceArray(doc, acro["Fields"])
+	top := &kidWalk{depth: -1}
 	if ref, ok := acro["Fields"].(pdfcpu_types.IndirectRef); ok && fields != nil {
 		ka := &kidArray{hasChild: holdsChildField(doc, fields), kids: fields}
-		if !ka.hasChild {
+		if ka.hasChild {
+			ka.walks = []*kidWalk{top}
+		} else {
 			for _, e := range fields {
 				if r, ok := e.(pdfcpu_types.IndirectRef); ok && asDict(dereference(doc, e)) != nil {
 					ka.widgets = append(ka.widgets, r)
@@ -308,7 +341,9 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 	var places []fieldPlace
 	var parents []fieldParent
 	for _, elem := range fields {
-		walkSignatureField(doc, hr, elem, "", "", 0, seen, &sigs, &places, &parents, sink)
+		if walkSignatureField(doc, hr, elem, "", "", 0, seen, &sigs, &places, &parents, sink) {
+			top.cut = true
+		}
 	}
 	if len(sigs) > 0 {
 		countRepeatedRefs(doc, fields, parents, sigs, places)
@@ -324,20 +359,24 @@ func collectSignatures(doc *DocumentState, sink *[]SignatureBytes) []SignatureFi
 // sink, all at the same index. Every walked field that has child fields is
 // added to parents with its /Kids. seen holds the object numbers of the
 // fields already walked and hr.kidArrays those of the indirect /Kids arrays
-// already expanded: a field or array reached a second time, through a /Kids
-// cycle or a repeated reference, is not walked again, so a crafted field tree
-// cannot make the walk loop or grow exponentially. A later field sharing an
-// expanded array that holds no child field takes the widgets and kids
-// recorded for it.
-func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, seen map[int]bool, out *[]SignatureField, places *[]fieldPlace, parents *[]fieldParent, sink *[]SignatureBytes) {
+// already expanded: a field reached a second time, through a /Kids cycle or a
+// repeated reference, is not walked again. An array holding a child field is
+// walked again only when the new parent could list a field the earlier
+// expansions did not (see kidArray.covers), so a crafted field tree cannot
+// make the walk loop or grow exponentially; a direct child field reached
+// through several parents is listed under the first parent that lists it. A
+// later field sharing an expanded array that holds no child field takes the
+// widgets and kids recorded for it. It returns whether the depth guard
+// stopped part of the walk below obj.
+func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object, parentName, inheritedFT string, depth int, seen map[int]bool, out *[]SignatureField, places *[]fieldPlace, parents *[]fieldParent, sink *[]SignatureBytes) (cut bool) {
 	if depth > maxNodeIDDepth {
-		return
+		return true
 	}
 	fieldNodeID, fieldRef := "", ""
 	var place fieldPlace
 	if ref, ok := obj.(pdfcpu_types.IndirectRef); ok {
 		if seen[ref.ObjectNumber.Value()] {
-			return
+			return false
 		}
 		seen[ref.ObjectNumber.Value()] = true
 		fieldNodeID = nodeIDFromRef(ref)
@@ -346,7 +385,7 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	}
 	d := asDict(dereference(doc, obj))
 	if d == nil {
-		return
+		return false
 	}
 
 	name := parentName
@@ -363,19 +402,34 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	}
 
 	recursed := false
-	// An indirect /Kids array is expanded once: direct child fields carry no
-	// ref for seen, so a shared array would otherwise be walked again per
-	// parent, doubling at each level. A field whose array was already
-	// expanded is a parent field, and is not listed, when that array holds a
-	// child field; otherwise it reuses the widgets found by the expansion.
+	// Direct child fields carry no ref for seen, so a shared indirect /Kids
+	// array walked again per parent would double at each level. A field whose
+	// array holds a child field is a parent field, and is not listed; the
+	// array is walked again only when no earlier expansion covers this
+	// parent's effective /FT and depth. A field whose array holds no child
+	// field reuses the widgets found by the first expansion.
 	var kids pdfcpu_types.Array
 	var fresh, reused *kidArray
+	var walk *kidWalk
 	if ref, ok := d["Kids"].(pdfcpu_types.IndirectRef); !ok {
 		kids = dereferenceArray(doc, d["Kids"])
 	} else if reused = hr.kidArrays[ref.ObjectNumber.Value()]; reused != nil {
-		recursed = reused.hasChild
+		if reused.hasChild {
+			covered, c := reused.covers(ft == "Sig", depth)
+			if covered {
+				recursed, cut = true, c
+			} else {
+				kids = reused.kids
+				walk = &kidWalk{sig: ft == "Sig", depth: depth}
+				reused.walks = append(reused.walks, walk)
+			}
+		}
 	} else if kids = dereferenceArray(doc, d["Kids"]); kids != nil {
 		fresh = &kidArray{hasChild: holdsChildField(doc, kids), kids: kids}
+		if fresh.hasChild {
+			walk = &kidWalk{sig: ft == "Sig", depth: depth}
+			fresh.walks = []*kidWalk{walk}
+		}
 		hr.kidArrays[ref.ObjectNumber.Value()] = fresh
 	}
 	for _, kid := range kids {
@@ -384,11 +438,16 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 			continue
 		}
 		if _, hasT := kd["T"]; hasT {
-			walkSignatureField(doc, hr, kid, name, ft, depth+1, seen, out, places, parents, sink)
+			if walkSignatureField(doc, hr, kid, name, ft, depth+1, seen, out, places, parents, sink) {
+				cut = true
+			}
 			recursed = true
 		} else if ref, ok := kid.(pdfcpu_types.IndirectRef); ok {
 			place.widgets = append(place.widgets, ref)
 		}
+	}
+	if walk != nil {
+		walk.cut = cut
 	}
 	if fresh != nil && !fresh.hasChild {
 		fresh.widgets = place.widgets
@@ -402,7 +461,7 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 		*parents = append(*parents, fieldParent{ref: fieldRef, kids: kids})
 	}
 	if recursed || ft != "Sig" {
-		return
+		return cut
 	}
 	place.kids = kids
 	var sb *SignatureBytes
@@ -416,6 +475,7 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	if sink != nil {
 		*sink = append(*sink, *sb)
 	}
+	return false
 }
 
 // holdsChildField reports whether any element of kids is a dict with /T.
@@ -749,13 +809,20 @@ func matchSignerCert(si cmsSignerInfo, certs []*x509.Certificate) *x509.Certific
 // elements; the rest are counted in one note.
 const maxCertElementNotes = 16
 
+// maxCertElements caps the /Cert array elements read and listed per field.
+// A signer chain runs to a handful of certificates, so 32 leaves room for any
+// real chain while bounding the certificate parses under the document lock
+// and the Certificates list; the elements past it are counted in one note.
+const maxCertElements = 32
+
 // decomposeCertEntry reads the certificate chain from the signature dict's
 // /Cert entry (a hex/literal string or an array of them) for the non-CMS
 // adbe.x509.rsa_sha1 SubFilter, then the digest algorithm from the PKCS#1
 // DigestInfo in /Contents. Per ISO 32000-1 Table 252 /Cert[0] is the signing
 // certificate: when it does not read, the signer stays unidentified and no
-// other element stands in. An unreadable array element gets a note. sb, when
-// non-nil, receives each readable certificate's bytes.
+// other element stands in. An unreadable array element gets a note. Only the
+// first maxCertElements array elements are read. sb, when non-nil, receives
+// each readable certificate's bytes.
 func decomposeCertEntry(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, f *SignatureField, sb *SignatureBytes) {
 	f.Notes = append(f.Notes, "subFilter not CMS - certs read from /Cert")
 	contents, contentsErr := pdfStringBytes(doc, sig["Contents"])
@@ -769,6 +836,11 @@ func decomposeCertEntry(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, 
 	blobs := []pdfcpu_types.Object(arr)
 	if !isArray && certObj != nil {
 		blobs = []pdfcpu_types.Object{certObj}
+	}
+	total := 0
+	if len(blobs) > maxCertElements {
+		total = len(blobs)
+		blobs = blobs[:maxCertElements]
 	}
 	var signer *x509.Certificate
 	unread := 0
@@ -794,6 +866,9 @@ func decomposeCertEntry(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, 
 	if unread > maxCertElementNotes {
 		f.Notes = append(f.Notes, fmt.Sprintf("%d more /Cert elements not read", unread-maxCertElementNotes))
 	}
+	if total > 0 {
+		f.Notes = append(f.Notes, fmt.Sprintf("/Cert has %d elements; only the first %d were read", total, maxCertElements))
+	}
 	if len(f.Certificates) == 0 {
 		f.DecomposeError = "no certificate readable from the /Cert entry"
 		return
@@ -817,11 +892,7 @@ func decomposeCertEntry(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, 
 	h.Sum(key[:0])
 	dec, ok := hr.digests[key]
 	if !ok {
-		if len(hr.digests) >= maxRSADecodes {
-			f.Notes = append(f.Notes, fmt.Sprintf("%sthe limit of %d rsa_sha1 decodes per document was reached", digestNotRead, maxRSADecodes))
-			return
-		}
-		dec.oid, dec.notes, dec.err = pkcs1DigestAlgorithm(signer, contents)
+		dec.oid, dec.notes, dec.err = pkcs1DigestAlgorithm(signer, contents, &hr.rsaExps)
 		hr.digests[key] = dec
 	}
 	f.Notes = append(f.Notes, dec.notes...)

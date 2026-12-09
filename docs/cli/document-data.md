@@ -184,7 +184,9 @@ For `adbe.x509.rsa_sha1`, `/Cert` may be one string or an array of strings.
 signer is `(not identified)` with the note
 `signer certificate /Cert[0] not read`, and the certificates that did read are
 still listed. Each array element that does not read gets a
-`/Cert[i] not read: <reason>` note (at most 16, then a count). The
+`/Cert[i] not read: <reason>` note (at most 16, then a count). Only the
+first 32 array elements are read and listed; a longer array gets the note
+`/Cert has N elements; only the first 32 were read`. The
 `Digest algorithm:` of an rsa_sha1 signature comes from the PKCS#1 DigestInfo:
 `/Contents` (a DER OCTET STRING, then zero padding) is decoded with the
 `/Cert[0]` public key and the DigestInfo algorithm OID is shown, or the
@@ -194,8 +196,10 @@ starting `digest algorithm not read:` says why (the key is not RSA, the
 modulus is over 16384 bits or the exponent over 2^31-1, the signature length
 does not match the modulus, the padding is not a PKCS#1 v1.5 type 1 block, the
 DigestInfo algorithm parameters are neither NULL nor absent, and so on). At
-most 256 distinct `/Cert[0]` and `/Contents` pairs are decoded per document;
-fields sharing a pair reuse its result, and each field past the limit gets
+most 256 decodes per document run the RSA exponentiation; a decode refused
+before it (a `/Contents` that is not an OCTET STRING, a key that is not RSA,
+a length mismatch) does not count. Fields sharing a `/Cert[0]` and
+`/Contents` pair reuse its result, and each field past the limit gets
 `digest algorithm not read: the limit of 256 rsa_sha1 decodes per document was reached`. When
 non-zero bytes follow the OCTET STRING, a note such as
 `4 bytes after the PKCS#1 signature at /Contents offset 260 contain non-zero data`
