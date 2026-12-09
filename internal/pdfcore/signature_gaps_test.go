@@ -75,6 +75,7 @@ func TestDeclaredElementLength(t *testing.T) {
 		{"0xFF length octet", []byte{0x30, 0xFF}, 0, false},
 		{"indefinite length", []byte{0x30, 0x80, 0x05, 0x00, 0x00, 0x00}, 0, false},
 		{"empty", nil, 0, false},
+		{"zero padding only", []byte{0x00, 0x00, 0x00, 0x00}, 0, false},
 		{"tag only", []byte{0x30}, 0, false},
 		{"length octets missing", []byte{0x30, 0x82, 0x01}, 0, false},
 		{"high tag number cut off", []byte{0x9F, 0x81}, 0, false},

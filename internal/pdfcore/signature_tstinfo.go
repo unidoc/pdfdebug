@@ -19,8 +19,10 @@ type TimestampInfo struct {
 	GenTimeRaw string `json:"genTimeRaw"`
 	// GenTime is the instant GenTimeRaw names, as RFC 3339 UTC. A fraction of
 	// a second is written with '.' and without trailing zeros, so for a DER
-	// genTime it has the same digits as GenTimeRaw. Empty when GenTimeRaw does
-	// not parse as YYYYMMDDHHMMSS, an optional '.' or ',' fraction, then 'Z'.
+	// genTime with at most 9 fraction digits it has the same digits as
+	// GenTimeRaw; a longer fraction is cut to nanoseconds and gets a note.
+	// Empty when GenTimeRaw does not parse as YYYYMMDDHHMMSS, an optional '.'
+	// or ',' fraction, then 'Z'.
 	GenTime string `json:"genTime"`
 	// TSA is the tsa GeneralName: a DN, "email:", "dns:" or "uri:" plus the
 	// value, or "GeneralName [n] (not decoded)"; empty when absent.
@@ -76,6 +78,9 @@ func readTimestamp(encap asn1.RawValue, f *SignatureField) {
 	if info.GenTime != "" && !derGeneralizedTime(info.GenTimeRaw) {
 		f.Notes = append(f.Notes, "genTime is not in DER form (YYYYMMDDHHMMSS, an optional '.' fraction without trailing zeros, then Z)")
 	}
+	if n := genTimeFractionDigits(info.GenTimeRaw); info.GenTime != "" && n > 9 {
+		f.Notes = append(f.Notes, fmt.Sprintf("genTime fraction has %d digits; genTime is cut to nanoseconds (9 digits)", n))
+	}
 	f.Timestamp = &info
 }
 
@@ -105,6 +110,15 @@ func derGeneralizedTime(s string) bool {
 		}
 	}
 	return true
+}
+
+// genTimeFractionDigits counts the characters between the '.' or ',' after
+// YYYYMMDDHHMMSS and the final 'Z'; 0 when there is no fraction.
+func genTimeFractionDigits(s string) int {
+	if len(s) < 16 || (s[14] != '.' && s[14] != ',') {
+		return 0
+	}
+	return len(s) - 16
 }
 
 // parseTSTInfo reads an RFC 3161 TSTInfo (section 2.4.2), which must be DER.

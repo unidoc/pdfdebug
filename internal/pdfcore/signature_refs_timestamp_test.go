@@ -102,6 +102,32 @@ func TestGetSignatures_LengthsOnBERAndCorruptFixtures(t *testing.T) {
 	}
 }
 
+func TestGetSignatures_AllZeroContentsHasNoDeclaredLength(t *testing.T) {
+	// A CMS /Contents of only zero padding has a length but no declared CMS
+	// length.
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		rawObj{4, "<< /T (a) /FT /Sig /V 9 0 R >>"},
+		rawObj{9, "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /Contents <" + strings.Repeat("00", 64) + "> >>"},
+	))
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if len(list.Signatures) != 1 {
+		t.Fatalf("listed %d fields, want 1", len(list.Signatures))
+	}
+	f := list.Signatures[0]
+	if f.ContentsLength == nil || *f.ContentsLength != 64 {
+		t.Errorf("ContentsLength = %v, want 64", f.ContentsLength)
+	}
+	if f.CMSDeclaredLength != nil {
+		t.Errorf("CMSDeclaredLength = %d, want nil", *f.CMSDeclaredLength)
+	}
+}
+
 func TestGetSignatures_RepeatedRefsFixture(t *testing.T) {
 	f := openSigFixture(t, "signed-repeated-refs.pdf")
 	if f.FieldRef != "4 0 R" {
@@ -296,6 +322,7 @@ func TestReadTimestamp_GenTimeDERForm(t *testing.T) {
 		{"20240102150405,5Z", "2024-01-02T15:04:05.5Z", note},
 		{"20240102150405.120Z", "2024-01-02T15:04:05.12Z", note},
 		{"2024XX02150405Z", "", ""},
+		{"20240101120000.1234567891Z", "2024-01-01T12:00:00.123456789Z", "genTime fraction has 10 digits; genTime is cut to nanoseconds (9 digits)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.raw, func(t *testing.T) {
@@ -566,6 +593,58 @@ func TestGetSignatures_SharedWidgetKidsArrayRepeatsOnEachField(t *testing.T) {
 	}
 }
 
+func TestGetSignatures_ManyFieldsSharingLargeWidgetKidsArray(t *testing.T) {
+	// 2000 fields share one /Kids array of 2000 widgets, each widget listed
+	// twice in the page /Annots and the first also twice in the /Kids. Each
+	// field gets its own-/Kids row labelled with its ref, then the /Annots
+	// rows up to the cap, with the rest counted as omitted.
+	const nFields, nWidgets = 2000, 2000
+	const fieldBase, widgetBase = 10, 10 + nFields
+	var fields, kids, annots strings.Builder
+	objs := []rawObj{
+		{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields 4 0 R >> >>"},
+		{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+	}
+	for i := 0; i < nFields; i++ {
+		fmt.Fprintf(&fields, "%d 0 R ", fieldBase+i)
+		objs = append(objs, rawObj{fieldBase + i, fmt.Sprintf("<< /T (f%d) /FT /Sig /Kids 5 0 R >>", i)})
+	}
+	fmt.Fprintf(&kids, "%d 0 R ", widgetBase)
+	for i := 0; i < nWidgets; i++ {
+		fmt.Fprintf(&kids, "%d 0 R ", widgetBase+i)
+		fmt.Fprintf(&annots, "%d 0 R %d 0 R ", widgetBase+i, widgetBase+i)
+		objs = append(objs, rawObj{widgetBase + i, "<< /Type /Annot /Subtype /Widget /Rect [0 0 0 0] >>"})
+	}
+	objs = append(objs,
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [" + annots.String() + "] >>"},
+		rawObj{4, "[" + fields.String() + "]"},
+		rawObj{5, "[" + kids.String() + "]"},
+	)
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	start := time.Now()
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("GetSignatures took %v", d)
+	}
+	if len(list.Signatures) != nFields {
+		t.Fatalf("listed %d fields, want %d", len(list.Signatures), nFields)
+	}
+	first := fmt.Sprintf("%d 0 R", widgetBase)
+	for i, f := range list.Signatures {
+		if len(f.RepeatedRefs) != maxRepeatedRefs || f.RepeatedRefsOmitted != nWidgets+1-maxRepeatedRefs {
+			t.Fatalf("%s: %d rows, %d omitted; want %d and %d", f.FieldName, len(f.RepeatedRefs), f.RepeatedRefsOmitted, maxRepeatedRefs, nWidgets+1-maxRepeatedRefs)
+		}
+		wantKids := RepeatedRef{first, fmt.Sprintf("/Kids of %d 0 R", fieldBase+i), 2}
+		wantAnnots := RepeatedRef{first, "/Annots of page 1", 2}
+		if f.RepeatedRefs[0] != wantKids || f.RepeatedRefs[1] != wantAnnots {
+			t.Fatalf("%s: first rows %+v, want %+v then %+v", f.FieldName, f.RepeatedRefs[:2], wantKids, wantAnnots)
+		}
+	}
+}
+
 func TestGetSignatures_RSASHA1SharedSignatureDecodedForEachField(t *testing.T) {
 	// Fields sharing one rsa_sha1 signature dict reuse one DigestInfo decode
 	// and each carries the same digest algorithm and notes.
@@ -599,6 +678,56 @@ func TestGetSignatures_RSASHA1SharedSignatureDecodedForEachField(t *testing.T) {
 	for _, f := range list.Signatures {
 		if f.DigestAlgorithm != "SHA-256" || !containsString(f.Notes, want) {
 			t.Errorf("%s: digestAlgorithm %q, notes %q; want SHA-256 and %q", f.FieldName, f.DigestAlgorithm, f.Notes, want)
+		}
+	}
+}
+
+func TestGetSignatures_RSASHA1DecodeLimitPerDocument(t *testing.T) {
+	// maxRSADecodes fields with distinct /Contents are decoded; the next
+	// distinct one gets the limit note, and a field sharing the first
+	// signature dict still reuses its decode.
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := digestTestCert(t, key, &key.PublicKey)
+	const fieldBase, sigBase = 10, 10000
+	n := maxRSADecodes + 1
+	var fields strings.Builder
+	objs := []rawObj{{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"}, {3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"}}
+	for i := 0; i < n; i++ {
+		d := sha256.Sum256([]byte(strconv.Itoa(i)))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, d[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&fields, "%d 0 R ", fieldBase+i)
+		objs = append(objs,
+			rawObj{fieldBase + i, fmt.Sprintf("<< /T (f%d) /FT /Sig /V %d 0 R >>", i, sigBase+i)},
+			rawObj{sigBase + i, fmt.Sprintf("<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.x509.rsa_sha1 /Cert <%X> /Contents <%X> >>", cert.Raw, mustMarshal(t, sig))})
+	}
+	fmt.Fprintf(&fields, "%d 0 R ", fieldBase+n)
+	objs = append(objs,
+		rawObj{fieldBase + n, fmt.Sprintf("<< /T (again) /FT /Sig /V %d 0 R >>", sigBase)},
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [" + fields.String() + "] >> >>"})
+	ins, _ := openUnvalidated(t, rawPDF(objs...))
+	list, err := ins.GetSignatures("raw")
+	if err != nil {
+		t.Fatalf("GetSignatures: %v", err)
+	}
+	if len(list.Signatures) != n+1 {
+		t.Fatalf("listed %d fields, want %d", len(list.Signatures), n+1)
+	}
+	limit := fmt.Sprintf("digest algorithm not read: the limit of %d rsa_sha1 decodes per document was reached", maxRSADecodes)
+	for i, f := range list.Signatures {
+		if i == n-1 {
+			if f.DigestAlgorithm != "" || !containsString(f.Notes, limit) {
+				t.Errorf("%s: digestAlgorithm %q, notes %q; want none and %q", f.FieldName, f.DigestAlgorithm, f.Notes, limit)
+			}
+			continue
+		}
+		if f.DigestAlgorithm != "SHA-256" || containsString(f.Notes, limit) {
+			t.Errorf("%s: digestAlgorithm %q, notes %q; want SHA-256 and no limit note", f.FieldName, f.DigestAlgorithm, f.Notes)
 		}
 	}
 }

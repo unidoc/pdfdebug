@@ -23,6 +23,13 @@ const (
 	maxRSAExponent    = 1<<31 - 1
 )
 
+// maxRSADecodes caps the distinct rsa_sha1 decodes (signer certificate and
+// /Contents pairs) in one GetSignatures walk. One decode at the
+// maxRSAModulusBits and maxRSAExponent limits takes about 5 ms on an Apple
+// M-series core, so 256 of them hold the document lock for about 1.3 s.
+// Repeated pairs reuse the first decode and do not count.
+const maxRSADecodes = 256
+
 // pkcs1Decode is one pkcs1DigestAlgorithm result.
 type pkcs1Decode struct {
 	oid   asn1.ObjectIdentifier

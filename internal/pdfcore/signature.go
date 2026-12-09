@@ -142,7 +142,8 @@ type SignatureField struct {
 	ContentsLength *int `json:"contentsLength,omitempty"`
 	// CMSDeclaredLength is the header size plus the declared content length
 	// of the first element in /Contents, for CMS SubFilters only; nil for an
-	// indefinite length or a header that does not read.
+	// indefinite length, a header that does not read or a /Contents that
+	// starts with a zero byte.
 	CMSDeclaredLength *int `json:"cmsDeclaredLength,omitempty"`
 	// Timestamp holds the TSTInfo facts of an ETSI.RFC3161 document
 	// timestamp; nil for other types or when the TSTInfo was not read.
@@ -266,7 +267,7 @@ type sigWalk struct {
 	kidArrays map[int]*kidArray
 	// digests caches rsa_sha1 DigestInfo decodes by signer certificate and
 	// /Contents, so many fields sharing one signature pay for one
-	// exponentiation.
+	// exponentiation. It holds at most maxRSADecodes entries.
 	digests map[[sha256.Size]byte]pkcs1Decode
 }
 
@@ -391,9 +392,11 @@ func walkSignatureField(doc *DocumentState, hr *sigWalk, obj pdfcpu_types.Object
 	}
 	if fresh != nil && !fresh.hasChild {
 		fresh.widgets = place.widgets
+		place.shared = fresh
 	}
 	if reused != nil && !reused.hasChild {
 		kids, place.widgets = reused.kids, reused.widgets
+		place.shared = reused
 	}
 	if recursed {
 		*parents = append(*parents, fieldParent{ref: fieldRef, kids: kids})
@@ -814,6 +817,10 @@ func decomposeCertEntry(doc *DocumentState, hr *sigWalk, sig pdfcpu_types.Dict, 
 	h.Sum(key[:0])
 	dec, ok := hr.digests[key]
 	if !ok {
+		if len(hr.digests) >= maxRSADecodes {
+			f.Notes = append(f.Notes, fmt.Sprintf("%sthe limit of %d rsa_sha1 decodes per document was reached", digestNotRead, maxRSADecodes))
+			return
+		}
 		dec.oid, dec.notes, dec.err = pkcs1DigestAlgorithm(signer, contents)
 		hr.digests[key] = dec
 	}

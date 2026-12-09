@@ -417,9 +417,11 @@ func (n *berNormalizer) segment(parentOff, off, limit, depth int, base byte, bs 
 // length of the first BER/DER element in b, reading only the identifier and
 // length octets: the content itself need not be present. It accepts the tag
 // forms header accepts and a definite length of at most 4 octets; ok is false
-// for an indefinite length, a 0xFF length octet or a header cut short.
+// for an indefinite length, a 0xFF length octet, a header cut short or a
+// leading 0x00 octet (universal tag 0, which is reserved and is what zero
+// padding reads as).
 func declaredElementLength(b []byte) (n int, ok bool) {
-	if len(b) == 0 {
+	if len(b) == 0 || b[0] == 0x00 {
 		return 0, false
 	}
 	p := 1

@@ -173,7 +173,8 @@ decoded `/Contents` size, padding included (`contentsLength` in `--json`). CMS
 signatures also get `CMS declared length:`, the header plus the length the
 first element declares (`cmsDeclaredLength`), read before the CMS is parsed,
 so it is there when the parse fails. It is absent for a BER token with an
-indefinite top-level length and for a header that does not read. When the
+indefinite top-level length, for a header that does not read and for a
+`/Contents` that starts with a zero byte, as one of only padding does. When the
 declared length is larger than `/Contents`, a note says
 `CMS declares 4562 bytes but /Contents holds 4096; the CMS is cut short`,
 which is what a timestamp token truncated to its reserved space looks like.
@@ -192,7 +193,10 @@ digest is not shown or compared with anything. When it cannot be read, a note
 starting `digest algorithm not read:` says why (the key is not RSA, the
 modulus is over 16384 bits or the exponent over 2^31-1, the signature length
 does not match the modulus, the padding is not a PKCS#1 v1.5 type 1 block, the
-DigestInfo algorithm parameters are neither NULL nor absent, and so on). When
+DigestInfo algorithm parameters are neither NULL nor absent, and so on). At
+most 256 distinct `/Cert[0]` and `/Contents` pairs are decoded per document;
+fields sharing a pair reuse its result, and each field past the limit gets
+`digest algorithm not read: the limit of 256 rsa_sha1 decodes per document was reached`. When
 non-zero bytes follow the OCTET STRING, a note such as
 `4 bytes after the PKCS#1 signature at /Contents offset 260 contain non-zero data`
 gives the offset of the first byte after it and the count from there through
@@ -214,7 +218,10 @@ and without trailing zeros, so for a DER genTime it has the raw digits
 value does not parse. A genTime that parses but is not in the DER form RFC 3161
 requires (a `,` fraction, or trailing zeros as in `20240102150405.120Z`) keeps
 `genTime` and gets the note
-`genTime is not in DER form (YYYYMMDDHHMMSS, an optional '.' fraction without trailing zeros, then Z)`. An encapsulated content that is not TSTInfo, a detached TSTInfo
+`genTime is not in DER form (YYYYMMDDHHMMSS, an optional '.' fraction without trailing zeros, then Z)`.
+A fraction longer than 9 digits is cut to nanoseconds in `genTime`, with the
+note `genTime fraction has 10 digits; genTime is cut to nanoseconds (9 digits)`.
+An encapsulated content that is not TSTInfo, a detached TSTInfo
 and a TSTInfo that does not parse as DER give a note instead.
 `openssl ts -reply -token_in -in tok.der -token_out -text` on a token written
 with `--export-cms tok.der` prints the same facts.
