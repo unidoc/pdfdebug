@@ -1,0 +1,83 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-US) /StructTreeRoot 5 0 R /Key#c2 /Val#ff /Caf#c3#a9 /Na#23me#20x /Foo#23Bar /Foo#23Bar /Dups << /Dup#c2 1 /Dup#c3 2 >> /Hash << /A#23c2 1 /A#c2 2 /Foo#23Bar 3 /Color#20#2312 4 >> /K#28#23#20#2f#c3#a9#ff#7e 1 /Names << /EmbeddedFiles << /Names [(data.txt) 13 0 R] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /StructParents 0 /Resources << /Font << /F#ff1 7 0 R /F2 9 0 R >> /ExtGState << /G#c2 << /BM /Mul#c2tiply >> >> /XObject << /Im#c2 8 0 R /Fm#c2 11 0 R >> /Properties << /P#c2 10 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 156 >>
+stream
+/Rectangle#c2 <</MCID 0>> BDC
+BT /F#ff1 12 Tf 72 720 Td (Hi) Tj ET
+q /G#c2 gs 10 0 0 10 72 600 cm /Im#c2 Do Q
+EMC
+/Fm#c2 Do
+BT /F2 12 Tf 72 700 Td (A) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /StructTreeRoot /K 6 0 R /ParentTree 12 0 R /ParentTreeNextKey 1 /RoleMap << /Rectangle#c2 /Figure >> >>
+endobj
+6 0 obj
+<< /Type /StructElem /S /Rectangle#c2 /P 5 0 R /Pg 3 0 R /Alt (Box) /K 0 >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helv#c2tica /Encoding /Win#c2Ansi >>
+endobj
+8 0 obj
+<< /Length 3 /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /Device#c2RGB /BitsPerComponent 8 >>
+stream
+ABC
+endstream
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /Differences [65 /a#c2] >> >>
+endobj
+10 0 obj
+<< /Type /Odd#c2 /Subtype /Sub#fe /K#c2 [/A#ff 1] /Coll /A#c2 /Extra#c2 << /In#ff 1 >> >>
+endobj
+11 0 obj
+<< /Length 0 /Type /XObject /Subtype /Form /BBox [0 0 10 10] >>
+stream
+
+endstream
+endobj
+12 0 obj
+<< /Nums [0 [6 0 R]] >>
+endobj
+13 0 obj
+<< /Type /Filespec /F (data.txt) /UF (data.txt) /EF << /F 14 0 R >> /AFRelationship /Data#c2 >>
+endobj
+14 0 obj
+<< /Length 5 /Type /EmbeddedFile >>
+stream
+hello
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000015 00000 n 
+0000000373 00000 n 
+0000000430 00000 n 
+0000000705 00000 n 
+0000000912 00000 n 
+0000001041 00000 n 
+0000001132 00000 n 
+0000001226 00000 n 
+0000001374 00000 n 
+0000001500 00000 n 
+0000001606 00000 n 
+0000001704 00000 n 
+0000001744 00000 n 
+0000001856 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+1931
+%%EOF
