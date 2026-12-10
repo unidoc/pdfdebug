@@ -20,6 +20,8 @@ func TestPdfcoreNameUnitTests(t *testing.T) {
 		"TestInvalidBytesError",
 		"TestLookupNameKey",
 		"TestLookupNameKey_PrintedFormFindsEveryKey",
+		"TestLookupNameKey_EscapedSegmentDecodes",
+		"TestNodeIDKey_ReversesExactly",
 		"FuzzNameText",
 		"TestScalarRaw_NameRendering",
 		"TestNameEscaping_TreeIDsAndRawKeys",
@@ -47,6 +49,10 @@ func TestPdfcoreNameUnitTests(t *testing.T) {
 		"TestNameEscaping_ReverseRefParentType",
 		"TestNameEscaping_ValidateFormUnreadMessage",
 		"TestNameEscaping_ImageFilterAndRenderError",
+		"TestNameEscaping_DiffFallbackShowsKeyAndNameBoundaries",
+		"TestNameEscaping_NonImageSubtypeKeepsRefsAndEscapesStrings",
+		"TestNameEscaping_MarkedContentTagDecoded",
+		"TestNameEscaping_ColonKeyNodeIDsOpen",
 	)
 }
 
@@ -62,9 +68,10 @@ func TestCLINameUnitTests(t *testing.T) {
 	)
 }
 
-// The colocated GUI service test: node IDs after the JSON round trip.
+// The colocated GUI service tests: node IDs after the JSON round trip.
 func TestGUIServiceNameUnitTests(t *testing.T) {
 	runColocated(t, "./internal/pdfservice/",
 		"TestNameIDs_SurviveTheJSONRoundTrip",
+		"TestNameIDs_ColonKeyOpensAfterTheJSONRoundTrip",
 	)
 }

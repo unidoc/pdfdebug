@@ -2,7 +2,10 @@ package pdfservice
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -75,5 +78,67 @@ func TestNameIDs_SurviveTheJSONRoundTrip(t *testing.T) {
 	}
 	if d.ScalarValue == nil || d.ScalarValue.Display != "/Val#ff" {
 		t.Errorf("%q scalar = %+v, want display /Val#ff", id, d.ScalarValue)
+	}
+}
+
+// writeColonKeyPDF writes a PDF whose catalog has a key holding ':' (/a:b)
+// next to /a, and returns its path.
+func writeColonKeyPDF(t *testing.T) string {
+	t.Helper()
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R /a << /b 9 >> /a:b << /c:d << /e 1 >> >> >>",
+		"<< /Type /Pages /Kids [] /Count 0 >>",
+	}
+	var b strings.Builder
+	b.WriteString("%PDF-1.7\n")
+	offsets := make([]int, len(objs))
+	for i, body := range objs {
+		offsets[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	path := filepath.Join(t.TempDir(), "colon-key.pdf")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestNameIDs_ColonKeyOpensAfterTheJSONRoundTrip(t *testing.T) {
+	svc := NewPDFService(nil)
+	info, err := svc.OpenFile(writeColonKeyPDF(t))
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer func() { _ = svc.CloseDocument(info.TabID) }()
+
+	childID := func(parent, rawKey string) string {
+		t.Helper()
+		kids, err := svc.GetChildren(info.TabID, parent)
+		if err != nil {
+			t.Fatalf("GetChildren(%q): %v", parent, err)
+		}
+		for _, n := range kids {
+			if n.RawKey == rawKey {
+				return wireString(t, n.ID)
+			}
+		}
+		t.Fatalf("no child of %q with rawKey %s", parent, rawKey)
+		return ""
+	}
+	ab := childID("root", "/a:b")
+	cd := childID(ab, "/c:d")
+	e := childID(cd, "/e")
+	d, err := svc.GetObjectDetail(info.TabID, e)
+	if err != nil {
+		t.Fatalf("GetObjectDetail(%q): %v", e, err)
+	}
+	if d.ScalarValue == nil || d.ScalarValue.Display != "1" {
+		t.Errorf("%q scalar = %+v, want display 1", e, d.ScalarValue)
 	}
 }

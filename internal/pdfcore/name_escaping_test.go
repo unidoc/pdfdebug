@@ -705,3 +705,143 @@ func TestNameEscaping_ImageFilterAndRenderError(t *testing.T) {
 		t.Errorf("error = %q, want a valid UTF-8 render failure naming Va#ffl", r.Error)
 	}
 }
+
+func TestNameEscaping_DiffFallbackShowsKeyAndNameBoundaries(t *testing.T) {
+	cases := []struct {
+		kind              string
+		left, right       pdfcpu_types.Object
+		wantLeft, wantRgt string
+	}{
+		{
+			"dict",
+			pdfcpu_types.Dict{"a 1 /b": pdfcpu_types.Integer(2)},
+			pdfcpu_types.Dict{"a": pdfcpu_types.Integer(1), "b": pdfcpu_types.Integer(2)},
+			"<< /a#201#20#2fb 2 >>", "<< /a 1 /b 2 >>",
+		},
+		{
+			"array",
+			pdfcpu_types.Array{pdfcpu_types.Name("a /b")},
+			pdfcpu_types.Array{pdfcpu_types.Name("a"), pdfcpu_types.Name("b")},
+			"[ /a#20#2fb ]", "[ /a /b ]",
+		},
+	}
+	for _, c := range cases {
+		node := scalarLeaf("/Root/X", c.kind, c.left, c.right, false)
+		if node.Status != "changed" {
+			t.Errorf("%s: status %q, want changed", c.kind, node.Status)
+		}
+		if node.LeftSummary != c.wantLeft || node.RightSummary != c.wantRgt {
+			t.Errorf("%s: summaries %q / %q, want %q / %q", c.kind, node.LeftSummary, node.RightSummary, c.wantLeft, c.wantRgt)
+		}
+	}
+	plain := scalarLeaf("/Root/X", "dict",
+		pdfcpu_types.Dict{"a b": pdfcpu_types.Integer(1)},
+		pdfcpu_types.Dict{"a b": pdfcpu_types.Integer(2)}, false)
+	if plain.LeftSummary != "<< /a b 1 >>" || plain.RightSummary != "<< /a b 2 >>" {
+		t.Errorf("summaries that differ stay on nameText: got %q / %q", plain.LeftSummary, plain.RightSummary)
+	}
+}
+
+func TestNameEscaping_NonImageSubtypeKeepsRefsAndEscapesStrings(t *testing.T) {
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, rawCatalog},
+		rawObj{2, "<< /Type /Pages /Kids [] /Count 0 >>"},
+		rawObj{3, "<< /Length 3 /Subtype [5 0 R /Im#c2] >>\nstream\nABC\nendstream"},
+		rawObj{4, "<< /Length 3 /Subtype << /K 5 0 R /N#c2 /V >> >>\nstream\nABC\nendstream"},
+		rawObj{5, "<< /Length 3 /Subtype (Ab\xc2) >>\nstream\nABC\nendstream"},
+	))
+	cases := map[string]string{
+		"obj:0:3": "not an image XObject (Subtype: [ 5 0 R /Im#c2 ])",
+		"obj:0:4": "not an image XObject (Subtype: << /K 5 0 R /N#c2 /V >>)",
+		"obj:0:5": "not an image XObject (Subtype: (Ab#c2))",
+	}
+	for id, want := range cases {
+		r, err := ins.GetImageData(context.Background(), "raw", id)
+		if err != nil {
+			t.Fatalf("GetImageData(%s): %v", id, err)
+		}
+		if r.Error != want {
+			t.Errorf("GetImageData(%s).Error = %q, want %q", id, r.Error, want)
+		}
+	}
+}
+
+func TestNameEscaping_MarkedContentTagDecoded(t *testing.T) {
+	cases := []struct {
+		content, tag string
+	}{
+		{"/Span\xc2 <</MCID 0>> BDC EMC", "Span#c2"},
+		{"/A#41 <</MCID 0>> BDC EMC", "AA"},
+		{"/A#2341 <</MCID 0>> BDC EMC", "A#2341"},
+		{"/Sp#c2 <</MCID 0>> BDC EMC", "Sp#c2"},
+		{"/P#zz <</MCID 0>> BDC EMC", "P#zz"},
+		{"/A#41 BDC EMC", "AA"},
+	}
+	for _, c := range cases {
+		rows, _ := scanTokens(noProps(t), c.content)
+		if len(rows) != 1 {
+			t.Errorf("%q: rows = %+v, want one", c.content, rows)
+			continue
+		}
+		if rows[0].Tag != c.tag {
+			t.Errorf("%q: tag %q, want %q", c.content, rows[0].Tag, c.tag)
+		}
+	}
+}
+
+// colonPDF has catalog keys holding ':' next to keys that share their
+// prefix, so a node ID split at the wrong ':' opens the wrong entry.
+func colonPDF() []byte {
+	return rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /a << /b 9 >> /a:b << /c:d << /e 1 >> /x 2 >> /a#233ab 3 /k:#ff 4 >>"},
+		rawObj{2, "<< /Type /Pages /Kids [] /Count 0 >>"},
+	)
+}
+
+func TestNameEscaping_ColonKeyNodeIDsOpen(t *testing.T) {
+	ins, _ := openUnvalidated(t, colonPDF())
+	root, err := ins.GetChildren("raw", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ab := childByRawKey(t, root, "/a:b")
+	if ab.ID != "dict:root:a#3ab" {
+		t.Errorf("id of /a:b = %q, want dict:root:a#3ab", ab.ID)
+	}
+	kids, err := ins.GetChildren("raw", jsonRoundTrip(t, ab.ID))
+	if err != nil {
+		t.Fatalf("GetChildren(%q): %v", ab.ID, err)
+	}
+	if len(kids) != 2 {
+		t.Fatalf("children of %q = %d, want 2", ab.ID, len(kids))
+	}
+	cd := childByRawKey(t, kids, "/c:d")
+	if cd.ID != "dict:dict:root:a#3ab:c#3ad" {
+		t.Errorf("id of /c:d = %q, want dict:dict:root:a#3ab:c#3ad", cd.ID)
+	}
+	nested, err := ins.GetChildren("raw", jsonRoundTrip(t, cd.ID))
+	if err != nil {
+		t.Fatalf("GetChildren(%q): %v", cd.ID, err)
+	}
+	e := childByRawKey(t, nested, "/e")
+	if got := scalarDisplay(t, ins, "raw", jsonRoundTrip(t, e.ID)); got != "1" {
+		t.Errorf("%q displays %q, want 1", e.ID, got)
+	}
+	x := childByRawKey(t, kids, "/x")
+	if got := scalarDisplay(t, ins, "raw", jsonRoundTrip(t, x.ID)); got != "2" {
+		t.Errorf("%q displays %q, want 2", x.ID, got)
+	}
+	for rawKey, want := range map[string]string{"/a#233ab": "3", "/k:#ff": "4"} {
+		n := childByRawKey(t, root, rawKey)
+		if got := scalarDisplay(t, ins, "raw", jsonRoundTrip(t, n.ID)); got != want {
+			t.Errorf("%s (id %q) displays %q, want %s", rawKey, n.ID, got, want)
+		}
+	}
+	path, err := ins.GetAncestorPath("raw", cd.ID)
+	if err != nil {
+		t.Fatalf("GetAncestorPath(%q): %v", cd.ID, err)
+	}
+	if want := []string{"root", ab.ID, cd.ID}; strings.Join(path, " > ") != strings.Join(want, " > ") {
+		t.Errorf("ancestor path = %q, want %q", path, want)
+	}
+}

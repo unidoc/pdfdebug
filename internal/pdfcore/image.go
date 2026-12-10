@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -149,15 +150,9 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 	}
 	subtypeName, ok := subtypeObj.(pdfcpu_types.Name)
 	if !ok || string(subtypeName) != "Image" {
-		// A name, or a name inside an array or dict, prints through nameText.
-		var actual string
-		switch v := subtypeObj.(type) {
-		case pdfcpu_types.Name:
-			actual = nameText(string(v))
-		case pdfcpu_types.Array, pdfcpu_types.Dict:
-			actual = diffSummarize(v, false)
-		default:
-			actual = fmt.Sprintf("%v", subtypeObj)
+		actual := subtypeText(subtypeObj)
+		if ok {
+			actual = nameText(string(subtypeName))
 		}
 		return &ImageData{
 			NodeID: nodeID,
@@ -676,6 +671,56 @@ func appendWarning(existing, addition string) string {
 		return addition
 	}
 	return existing + "; " + addition
+}
+
+// subtypeText renders a /Subtype value for the "not an image XObject"
+// message: names through nameText, references as "N G R", arrays and dicts
+// one level deep, and any other value with bytes that are not valid UTF-8
+// written as #xx.
+func subtypeText(obj pdfcpu_types.Object) string {
+	switch v := obj.(type) {
+	case pdfcpu_types.Name:
+		return "/" + nameText(string(v))
+	case pdfcpu_types.IndirectRef:
+		return v.PDFString()
+	case pdfcpu_types.Array:
+		var b strings.Builder
+		b.WriteString("[")
+		for _, e := range v {
+			b.WriteString(" ")
+			b.WriteString(subtypeElemText(e))
+		}
+		b.WriteString(" ]")
+		return b.String()
+	case pdfcpu_types.Dict:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		var b strings.Builder
+		b.WriteString("<<")
+		for _, k := range keys {
+			b.WriteString(" /" + nameText(k) + " ")
+			b.WriteString(subtypeElemText(v[k]))
+		}
+		b.WriteString(" >>")
+		return b.String()
+	default:
+		return invalidBytesText(fmt.Sprintf("%v", obj))
+	}
+}
+
+// subtypeElemText renders one element of a /Subtype array or dict, a nested
+// container collapsed to "[...]" or "<<...>>".
+func subtypeElemText(obj pdfcpu_types.Object) string {
+	switch obj.(type) {
+	case pdfcpu_types.Array:
+		return "[...]"
+	case pdfcpu_types.Dict:
+		return "<<...>>"
+	}
+	return subtypeText(obj)
 }
 
 // makeThumbnail turns full-resolution encoded image bytes into a base64 preview

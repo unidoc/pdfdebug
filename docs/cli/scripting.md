@@ -146,8 +146,11 @@ and any other `#` as a literal `#`. This holds for `--json`, plain text and the
 app alike, for dictionary keys and name values. A name value in
 `dump object` or `dump tree` is `/Val#ff`. pdfcpu validator messages
 (`validate --profile pdfcpu`) show a byte that is not valid UTF-8 as `#xx` and
-leave the rest of the text as pdfcpu wrote it. `dump stream --xobject` takes
-the name as printed (`--xobject 'Im#c2'`) or as its raw bytes.
+leave the rest of the text as pdfcpu wrote it. In a node id (`dump tree
+--json`), a `:` inside a key is also written `#3a`, so the catalog key `/a:b`
+has the id `dict:root:a#3ab`. `dump stream --xobject` takes the name as
+printed (`--xobject 'Im#c2'`), as written in the content stream
+(`--xobject 'Im#41'` for `/ImA`) or as its raw bytes.
 
 `dump page --info` is EXPERIMENTAL. Its JSON field set may change, and the full
 `--json` object carries `"_stability":"experimental"` to say so. It is

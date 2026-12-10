@@ -3,6 +3,8 @@ package pdfcore
 import (
 	"strings"
 	"unicode/utf8"
+
+	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
 // Name text: how a PDF name (bare bytes, no leading '/') is printed on every
@@ -118,7 +120,9 @@ func isHexDigit(c byte) bool {
 
 // LookupNameKey finds the key of d that seg names: seg itself when seg is its
 // own printed form, else the key whose printed form is seg, else seg as raw
-// bytes. Node IDs and --xobject arguments carry the printed form.
+// bytes, else seg #xx-decoded as a PDF name is (Im#41 for ImA). Node IDs and
+// --xobject arguments carry the printed form; the decode step only runs when
+// no earlier step found a key, so it never changes which key they find.
 func LookupNameKey[V any](d map[string]V, seg string) (string, bool) {
 	if nameText(seg) == seg {
 		if _, ok := d[seg]; ok {
@@ -132,6 +136,11 @@ func LookupNameKey[V any](d map[string]V, seg string) (string, bool) {
 	}
 	if _, ok := d[seg]; ok {
 		return seg, true
+	}
+	if decoded, err := pdfcpu_types.DecodeName(seg); err == nil {
+		if _, ok := d[decoded]; ok {
+			return decoded, true
+		}
 	}
 	return "", false
 }

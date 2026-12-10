@@ -161,7 +161,7 @@ func buildDictChildren(doc *DocumentState, parentID string, d pdfcpu_types.Dict)
 			return nil
 		})
 		if err != nil {
-			node = makeErrorNode(fmt.Sprintf("dict:%s:%s", parentID, nameText(bareKey)), "/"+nameText(bareKey), err)
+			node = makeErrorNode(fmt.Sprintf("dict:%s:%s", parentID, nodeIDKey(bareKey)), "/"+nameText(bareKey), err)
 		}
 		nodes = append(nodes, node)
 	}
@@ -189,14 +189,29 @@ func buildChildFromDictEntry(doc *DocumentState, parentID, bareKey string, val p
 		}
 	}
 
-	// The key segment of a dict: ID is the printed key; resolveNodeObjectDepth
-	// maps it back to the raw key.
-	id := fmt.Sprintf("dict:%s:%s", parentID, nameText(bareKey))
+	// The key segment of a dict: ID is the printed key with ':' as #3a;
+	// resolveNodeObjectDepth maps it back to the raw key.
+	id := fmt.Sprintf("dict:%s:%s", parentID, nodeIDKey(bareKey))
 	node := buildTreeNode(id, "/"+nameText(bareKey), bareKey, val, binaryStringKey(parent, bareKey))
 	// Inline dicts can still carry a /Type entry; surface it so dedup works for
 	// non-indirect dicts too (e.g. /Resources dict inline with /Type).
 	node.TypeName = extractTypeName(val)
 	return node
+}
+
+// nodeIDKey returns the node-ID segment for the bare dict key bareKey: its
+// printed form with each ':' written #3a, so parseNodeID's split at the last
+// ':' never lands inside a key. nameText output holds no "#3a" of its own
+// (a '#' before two hex digits is one byte, and ':' is never escaped), so
+// nodeIDKeyText reverses it exactly.
+func nodeIDKey(bareKey string) string {
+	return strings.ReplaceAll(nameText(bareKey), ":", "#3a")
+}
+
+// nodeIDKeyText returns the printed key a node-ID segment from nodeIDKey
+// stands for.
+func nodeIDKeyText(seg string) string {
+	return strings.ReplaceAll(seg, "#3a", ":")
 }
 
 func resolveRefInfo(doc *DocumentState, ref pdfcpu_types.IndirectRef, bareKey string) (pdfcpu_types.Object, string, string, string, bool, int) {
@@ -584,7 +599,7 @@ func resolveNodeObjectDepth(doc *DocumentState, nodeID string, depth int) (pdfcp
 		if d == nil {
 			return nil, fmt.Errorf("parent %q is not a dict", parentID)
 		}
-		key, ok := LookupNameKey(d, lastPart)
+		key, ok := LookupNameKey(d, nodeIDKeyText(lastPart))
 		if !ok {
 			return nil, fmt.Errorf("key %q not found in dict %q", lastPart, parentID)
 		}

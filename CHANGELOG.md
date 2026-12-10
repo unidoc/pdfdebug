@@ -27,8 +27,9 @@ All notable changes to UniDoc PDF Debugger are recorded here. Format follows Kee
 
 ### Fixed
 
-- PDF names that are not valid UTF-8 no longer lose their bytes to U+FFFD in `--json` and in the app. They print in PDF `#xx` form, as qpdf writes them (`/S /Rectangle#c2` is `"s":"Rectangle#c2"`, not `"Rectangle\ufffd"`), in keys, values, node ids, paths and messages. `dump stream --xobject` takes that form (`--xobject 'Im#c2'`) as well as the raw name, `dump stream --ops` classifies a `Do` whose operand is written with `#xx` escapes (`/Im#c2 Do`, `/Im#41 Do`), and the app can open a node under such a key
-- `diff` no longer reports two objects as unchanged at a cut or depth-capped reference when a key or name holding a space or `/` makes their one-level summaries read alike (`<< /a#201#20#2fb 2 >>` and `<< /a 1 /b 2 >>`)
+- PDF names that are not valid UTF-8 no longer lose their bytes to U+FFFD in `--json` and in the app. They print in PDF `#xx` form, as qpdf writes them (`/S /Rectangle#c2` is `"s":"Rectangle#c2"`, not `"Rectangle\ufffd"`), in keys, values, node ids, paths and messages, and in the marked-content tag of `dump structure`, which is now read as a name (`/A#41 BDC` has tag `AA`). `dump stream --xobject` takes that form (`--xobject 'Im#c2'`) as well as the raw name or the name as written in the content stream (`--xobject 'Im#41'` for `/ImA`), `dump stream --ops` classifies a `Do` whose operand is written with `#xx` escapes (`/Im#c2 Do`, `/Im#41 Do`), and the app can open a node under such a key
+- A dictionary key holding `:` gets a node id the app and `dump tree` ids can open: the `:` is written `#3a` in the id (`dict:root:a#3ab` for `/a:b`). The id used to be split at that `:`, so the node failed to open or opened the entry of another key
+- `diff` no longer reports two objects as unchanged at a cut or depth-capped reference when a key or name holding a space or `/` makes their one-level summaries read alike (`<< /a#201#20#2fb 2 >>` and `<< /a 1 /b 2 >>`). The changed row prints such keys and names in `#xx` form on both sides, so the two summaries differ
 - A file the CLI is not allowed to read is reported with the system's error, such as `{"error":"open <path>: permission denied"}`, instead of as a malformed PDF, and the app no longer calls such a file damaged or corrupt
 
 ## [0.6.0] - 2026-11-27

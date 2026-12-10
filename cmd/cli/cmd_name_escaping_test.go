@@ -18,7 +18,7 @@ func namesFixture(t *testing.T) string {
 }
 
 func TestNameEscaping_XObjectFlagTakesPrintedForm(t *testing.T) {
-	for _, arg := range []string{"Im#c2", "Im\xc2"} {
+	for _, arg := range []string{"Im#c2", "Im\xc2", "Im#C2"} {
 		stdout, stderr, code := runDispatch(t, "dump", "stream", "--json", "--xobject", arg, "--page", "1", namesFixture(t))
 		if code != 0 {
 			t.Errorf("--xobject %q exit %d, want 0\nstderr: %s", arg, code, stderr)

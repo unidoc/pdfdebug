@@ -290,7 +290,7 @@ func TestLookupNameKey(t *testing.T) {
 		{"printed form of a valid key whose bytes spell an escape", "A#2323c2", "A#23c2", true},
 		{"printed form of an invalid key wins over the same raw bytes", "A#c2", "A\xc2", true},
 		{"raw bytes of an invalid key", "A\xc2", "A\xc2", true},
-		{"uppercase escape is not the printed form", "A#C2", "", false},
+		{"uppercase escape decodes to the raw key", "A#C2", "A\xc2", true},
 		{"absent key", "Missing", "", false},
 	}
 	for _, c := range cases {
@@ -355,4 +355,62 @@ func FuzzNameText(f *testing.F) {
 			t.Fatalf("invalidBytesText(%q) = %q is not valid UTF-8", a, s)
 		}
 	})
+}
+
+func TestLookupNameKey_EscapedSegmentDecodes(t *testing.T) {
+	cases := []struct {
+		label string
+		d     map[string]int
+		seg   string
+		want  string
+		found bool
+	}{
+		{"hex escape of a plain letter", map[string]int{"ImA": 1}, "Im#41", "ImA", true},
+		{"escaped space", map[string]int{"Fm x": 1}, "Fm#20x", "Fm x", true},
+		{"uppercase escape of an invalid byte", map[string]int{"A\xc2": 1}, "A#C2", "A\xc2", true},
+		{"key whose raw bytes are the segment wins", map[string]int{"ImA": 1, "Im#41": 2}, "Im#41", "Im#41", true},
+		{"key printed as the segment wins", map[string]int{"ImA": 1, "Im\x41\xc2": 2}, "ImA#c2", "ImA\xc2", true},
+		{"malformed escape", map[string]int{"ImA": 1}, "Im#4", "", false},
+		{"decoded key absent", map[string]int{"ImB": 1}, "Im#41", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			got, ok := LookupNameKey(c.d, c.seg)
+			if got != c.want || ok != c.found {
+				t.Errorf("LookupNameKey(%q) = %q, %v; want %q, %v", c.seg, got, ok, c.want, c.found)
+			}
+		})
+	}
+}
+
+// TestNodeIDKey_ReversesExactly checks that a node-ID key segment holds no
+// ':' and maps back to the printed key, for every short input, for inputs
+// built around ':' and "#3a", and for invalid names holding ':'.
+func TestNodeIDKey_ReversesExactly(t *testing.T) {
+	in := nameTextInputs()
+	alphabet := []byte{':', '#', '3', 'a', 'A', 0xff}
+	for _, a := range alphabet {
+		for _, b := range alphabet {
+			for _, c := range alphabet {
+				for _, d := range alphabet {
+					in = append(in, string([]byte{a, b, c, d}))
+				}
+			}
+		}
+	}
+	in = append(in, "a:b", "a#3ab", "a#3Ab", "k:\xff", "#3a:", ":#3a", "a##3a")
+	for _, k := range in {
+		seg := nodeIDKey(k)
+		if strings.Contains(seg, ":") {
+			t.Fatalf("nodeIDKey(%q) = %q holds ':'", k, seg)
+		}
+		if got := nodeIDKeyText(seg); got != nameText(k) {
+			t.Fatalf("nodeIDKeyText(nodeIDKey(%q) = %q) = %q, want %q", k, seg, got, nameText(k))
+		}
+	}
+	for k, want := range map[string]string{"a:b": "a#3ab", "a#3ab": "a#233ab", "k:\xff": "k#3a#ff"} {
+		if got := nodeIDKey(k); got != want {
+			t.Errorf("nodeIDKey(%q) = %q, want %q", k, got, want)
+		}
+	}
 }

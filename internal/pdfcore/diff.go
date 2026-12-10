@@ -310,9 +310,10 @@ func (dc *diffContext) diffPresent(path string, left, right pdfcpu_types.Object,
 // Those same collisions would then print the identical text on both sides of a
 // changed row, so a changed node whose two decoded summaries are equal falls
 // back to the byte-exact renderings: the common case stays readable and the
-// collision case says what actually differs. A collision that comes from a
-// key or name holding a space or '/' still prints alike, because summaries
-// print names through nameText. The fallback keeps the carve-out:
+// collision case says what actually differs. The fallback prints keys and
+// names in canonicalName form, so a key or name holding a space or '/' that
+// reads as two tokens in the displayed summary prints apart there. The
+// fallback keeps the carve-out:
 // a binary string still renders as its stand-in, so two signatures whose only
 // difference is inside the DER stay a changed row carrying two matching
 // stand-ins rather than the blob. The carve-out is re-derived per key inside a
@@ -327,8 +328,8 @@ func scalarLeaf(path, kind string, left, right pdfcpu_types.Object, binary bool)
 	if leftRaw != rightRaw {
 		status = "changed"
 		if leftSummary == rightSummary {
-			leftSummary = summarizeWith(left, binary, diffFallbackScalar, nameText)
-			rightSummary = summarizeWith(right, binary, diffFallbackScalar, nameText)
+			leftSummary = summarizeWith(left, binary, diffFallbackScalar, canonicalName)
+			rightSummary = summarizeWith(right, binary, diffFallbackScalar, canonicalName)
 		}
 	}
 	return &DiffNode{
@@ -712,13 +713,14 @@ func diffCompareScalar(obj pdfcpu_types.Object, _ bool) string {
 
 // diffFallbackScalar renders a scalar for scalarLeaf's decode-collision
 // fallback: a carved-out binary string as its fixed-width stand-in, every other
-// scalar byte-exact. It is diffCompareScalar with the carve-out kept, so a blob
-// the display surfaces stand down cannot return through the fallback.
+// scalar byte-exact, a name as '/' plus its canonicalName form. It is
+// diffCompareScalar with the carve-out kept, so a blob the display surfaces
+// stand down cannot return through the fallback.
 func diffFallbackScalar(obj pdfcpu_types.Object, binary bool) string {
 	if binary && isStringObject(obj) {
 		return binaryStringSummary(obj)
 	}
-	return scalarRaw(obj)
+	return diffCompareScalar(obj, binary)
 }
 
 // summarizeWith is diffSummarize's body, parameterized by the scalar and the
