@@ -132,6 +132,23 @@ Three outputs are separate machine formats rather than JSON: `dump stream
 operator, newline-delimited) and the raw output of `dump bytes`. `--raw --json`
 and `--ops --json` are rejected with exit 1.
 
+PDF names print as their decoded text when that text is valid UTF-8: the
+name written `/PANTONE#20185#20C` prints as `PANTONE 185 C` and `/Na#23me` as
+`Na#me`. The one exception is a `#` followed by two hex digits, which is
+written `#23`, so the name written `/A#23c2` prints as `A#23c2`. A name that
+is not valid UTF-8 is written whole in PDF `#xx` form, the canonical form qpdf
+uses in `--json`
+(lowercase hex, without qpdf's `n:` prefix): every byte outside 0x21-0x7E, `#`
+and the delimiters `( ) < > [ ] { } / %` become `#xx`, so `/Rectangle#c2`
+prints as `Rectangle#c2` and a space inside such a name as `#20`. To read a
+name back, take each `#` followed by two hex digits as the one byte they name
+and any other `#` as a literal `#`. This holds for `--json`, plain text and the
+app alike, for dictionary keys and name values. A name value in
+`dump object` or `dump tree` is `/Val#ff`. pdfcpu validator messages
+(`validate --profile pdfcpu`) show a byte that is not valid UTF-8 as `#xx` and
+leave the rest of the text as pdfcpu wrote it. `dump stream --xobject` takes
+the name as printed (`--xobject 'Im#c2'`) or as its raw bytes.
+
 `dump page --info` is EXPERIMENTAL. Its JSON field set may change, and the full
 `--json` object carries `"_stability":"experimental"` to say so. It is
 structural only; for anything it omits, use `dump stream` or `dump tree`/`dump
