@@ -146,7 +146,7 @@ func bdcRow(operands []Token, opStreams []int, op Token, opStream int, props pro
 	if propStart == 0 {
 		at(0)
 		if n == 1 && operands[0].Type == "name" {
-			row.Tag = strings.TrimPrefix(operands[0].Value, "/")
+			row.Tag = tagText(operands[0].Value)
 		}
 		row.Err = "BDC has 1 of its 2 operands (a tag and a property list)"
 		return row, true
@@ -157,7 +157,7 @@ func bdcRow(operands []Token, opStreams []int, op Token, opStream int, props pro
 		row.Err = fmt.Sprintf("BDC operand %q before the property list is not a tag name; property list not read", operands[tagStart].Value)
 		return row, true
 	}
-	row.Tag = strings.TrimPrefix(operands[tagStart].Value, "/")
+	row.Tag = tagText(operands[tagStart].Value)
 	prop := operands[propStart:]
 	switch {
 	case prop[0].Type == "operator" && prop[0].Value == "<<":
@@ -194,12 +194,23 @@ func bdcRow(operands []Token, opStreams []int, op Token, opStream int, props pro
 		if n, isInt := mcid.(pdfcpu_types.Integer); isInt {
 			setMCID(&row, int(n))
 		} else {
-			row.Err = fmt.Sprintf("/MCID in property list /%s is %s, not an integer", name, objKind(mcid))
+			row.Err = fmt.Sprintf("/MCID in property list /%s is %s, not an integer", nameText(name), objKind(mcid))
 		}
 		return row, true
 	}
 	row.Err = fmt.Sprintf("BDC property list operand %q is not a dictionary or a name", prop[0].Value)
 	return row, true
+}
+
+// tagText returns the printed form of a BDC tag name token: the token
+// #xx-decoded and passed through nameText, or the token text with invalid
+// bytes as #xx when it does not decode.
+func tagText(token string) string {
+	bare := strings.TrimPrefix(token, "/")
+	if name, err := pdfcpu_types.DecodeName(bare); err == nil {
+		return nameText(name)
+	}
+	return invalidBytesText(bare)
 }
 
 // unclosedDictStart returns the index of the outermost "<<" still open at the

@@ -978,7 +978,7 @@ func extractStreamInfo(doc *DocumentState, obj pdfcpu_types.Object) *StreamInfo 
 	}
 
 	for _, f := range sd.FilterPipeline {
-		info.Filters = append(info.Filters, f.Name)
+		info.Filters = append(info.Filters, nameText(f.Name))
 	}
 
 	return info
@@ -988,7 +988,7 @@ func buildPropertyEntries(d pdfcpu_types.Dict) []PropertyEntry {
 	entries := make([]PropertyEntry, 0, len(d))
 	for key, val := range d {
 		entries = append(entries, PropertyEntry{
-			Key:   "/" + key,
+			Key:   "/" + nameText(key),
 			Value: valueEntryFromObject(val, binaryStringKey(d, key)),
 		})
 	}

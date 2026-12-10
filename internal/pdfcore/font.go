@@ -263,9 +263,9 @@ func isIdentityEncoding(name string) bool {
 	return n == "Identity-H" || n == "Identity-V"
 }
 
-// nameField returns the string form of d[key] when it is a Name; the bool is
-// false otherwise. Names are returned WITHOUT the leading '/' so callers can
-// decide whether to prepend it for display.
+// nameField returns the printed form (nameText) of d[key] when it is a Name;
+// the bool is false otherwise. Names are returned WITHOUT the leading '/' so
+// callers can decide whether to prepend it for display.
 func nameField(d pdfcpu_types.Dict, key string) (string, bool) {
 	v, ok := d[key]
 	if !ok {
@@ -275,7 +275,7 @@ func nameField(d pdfcpu_types.Dict, key string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return string(n), true
+	return nameText(string(n)), true
 }
 
 // intField returns d[key] coerced to int when it is an Integer; false otherwise.
@@ -324,7 +324,7 @@ func populateEncoding(doc *DocumentState, d pdfcpu_types.Dict, detail *FontDetai
 
 	switch v := encObj.(type) {
 	case pdfcpu_types.Name:
-		detail.EncodingName = "/" + string(v)
+		detail.EncodingName = "/" + nameText(string(v))
 	case pdfcpu_types.Dict:
 		if base, ok := nameField(v, "BaseEncoding"); ok {
 			detail.BaseEncoding = "/" + base
@@ -362,7 +362,7 @@ func parseDifferences(arr pdfcpu_types.Array) []EncodingDifference {
 			}
 			out = append(out, EncodingDifference{
 				Code:      currentCode,
-				GlyphName: "/" + string(v),
+				GlyphName: "/" + nameText(string(v)),
 			})
 			currentCode++
 		}
@@ -640,7 +640,7 @@ func resolveCIDToGIDMap(doc *DocumentState, d pdfcpu_types.Dict) string {
 	v = dereferenceIfRef(doc, v)
 	switch x := v.(type) {
 	case pdfcpu_types.Name:
-		return string(x)
+		return nameText(string(x))
 	case pdfcpu_types.StreamDict:
 		size := streamDecodedSize(x)
 		return fmt.Sprintf("Stream (%d bytes)", size)

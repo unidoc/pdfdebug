@@ -292,7 +292,7 @@ type XObjectInfo struct {
 	Name      string `json:"name"`
 	ObjectRef string `json:"objectRef"` // "<num> <gen> R"
 	NodeID    string `json:"nodeId"`    // "obj:<gen>:<num>"
-	Subtype   string `json:"subtype"`   // "Image" | "Form" | raw /Subtype | ""
+	Subtype   string `json:"subtype"`   // "Image" | "Form" | other /Subtype through nameText | ""
 }
 
 // PageRenderOpts configures Inspector.PageRenderInfo. It controls the optional

@@ -1185,6 +1185,50 @@ func xrefStreamChecksumPDFContent() []byte {
 	return fmt.Appendf(out, "startxref\n%d\n%%%%EOF\n", xrefOff)
 }
 
+// invalidUTF8NamesPDFContent builds a tagged one-page PDF whose names carry
+// bytes that are not valid UTF-8 (written with #xx escapes) in catalog keys
+// and values, page resource keys, font, image, Form XObject, ExtGState,
+// structure, RoleMap, file-spec and content-stream names, next to valid
+// names holding a space, non-ASCII text or a literal '#'. Every string and
+// every stream payload is ASCII. variant "changed" swaps /Sub#ff for
+// /Sub#fe and /Coll /A#23c2 for /Coll /A#c2 in object 10 and adds
+// /Extra#c2 there, for diff.
+func invalidUTF8NamesPDFContent(variant string) []byte {
+	sub, coll, extra := "/Sub#ff", "/A#23c2", ""
+	if variant == "changed" {
+		sub, coll, extra = "/Sub#fe", "/A#c2", " /Extra#c2 << /In#ff 1 >>"
+	}
+	content := "/Rectangle#c2 <</MCID 0>> BDC\n" +
+		"BT /F#ff1 12 Tf 72 720 Td (Hi) Tj ET\n" +
+		"q /G#c2 gs 10 0 0 10 72 600 cm /Im#c2 Do Q\n" +
+		"EMC\n" +
+		"/Fm#c2 Do\n" +
+		"BT /F2 12 Tf 72 700 Td (A) Tj ET"
+	return complAssemblePDF([]string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-US) /StructTreeRoot 5 0 R" +
+			" /Key#c2 /Val#ff /Caf#c3#a9 /Na#23me#20x /Foo#23Bar /Foo#23Bar" +
+			" /Dups << /Dup#c2 1 /Dup#c3 2 >>" +
+			" /Hash << /A#23c2 1 /A#c2 2 /Foo#23Bar 3 /Color#20#2312 4 >>" +
+			" /K#28#23#20#2f#c3#a9#ff#7e 1" +
+			" /Names << /EmbeddedFiles << /Names [(data.txt) 13 0 R] >> >> >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /StructParents 0" +
+			" /Resources << /Font << /F#ff1 7 0 R /F2 9 0 R >> /ExtGState << /G#c2 << /BM /Mul#c2tiply >> >>" +
+			" /XObject << /Im#c2 8 0 R /Fm#c2 11 0 R >> /Properties << /P#c2 10 0 R >> >> >>\nendobj\n",
+		complStreamObj(4, "", content),
+		"5 0 obj\n<< /Type /StructTreeRoot /K 6 0 R /ParentTree 12 0 R /ParentTreeNextKey 1 /RoleMap << /Rectangle#c2 /Figure >> >>\nendobj\n",
+		"6 0 obj\n<< /Type /StructElem /S /Rectangle#c2 /P 5 0 R /Pg 3 0 R /Alt (Box) /K 0 >>\nendobj\n",
+		"7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helv#c2tica /Encoding /Win#c2Ansi >>\nendobj\n",
+		complStreamObj(8, "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /Device#c2RGB /BitsPerComponent 8 ", "ABC"),
+		"9 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /Differences [65 /a#c2] >> >>\nendobj\n",
+		"10 0 obj\n<< /Type /Odd#c2 /Subtype " + sub + " /K#c2 [/A#ff 1] /Coll " + coll + extra + " >>\nendobj\n",
+		complStreamObj(11, "/Type /XObject /Subtype /Form /BBox [0 0 10 10] ", ""),
+		"12 0 obj\n<< /Nums [0 [6 0 R]] >>\nendobj\n",
+		"13 0 obj\n<< /Type /Filespec /F (data.txt) /UF (data.txt) /EF << /F 14 0 R >> /AFRelationship /Data#c2 >>\nendobj\n",
+		complStreamObj(14, "/Type /EmbeddedFile ", "hello"),
+	}, "")
+}
+
 // TestGenerateFixtures creates test PDF files used by the test suite.
 // Run with: go test -run TestGenerateFixtures -v ./testdata/
 func TestGenerateFixtures(t *testing.T) {
@@ -1496,6 +1540,41 @@ func TestGenerateFixtures(t *testing.T) {
 				t.Fatalf("failed to create %s: %v", fx.name, err)
 			}
 			ctx, err := pdfcpu_api.ReadContextFile(context.Background(), fx.name)
+			if err != nil {
+				os.Remove(fx.name)
+				t.Fatalf("%s is not valid according to pdfcpu: %v", fx.name, err)
+			}
+			t.Logf("%s created: %d pages", fx.name, ctx.PageCount)
+		})
+	}
+
+	// Name fixtures in a subdirectory, so the top-level testdata glob does
+	// not pick them up. pdfcpu's validator refuses names that are not valid
+	// UTF-8 in typed positions (/BM, /ColorSpace), so they must parse
+	// without validation, as pdfdebug opens files.
+	nameFixtures := []struct {
+		name, variant string
+	}{
+		{"pdf-names/invalid-utf8-names.pdf", ""},
+		{"pdf-names/invalid-utf8-names-changed.pdf", "changed"},
+	}
+	for _, fx := range nameFixtures {
+		t.Run(fx.name, func(t *testing.T) {
+			if _, err := os.Stat(fx.name); err == nil {
+				t.Skip(fx.name + " already exists")
+			}
+			if err := os.MkdirAll(filepath.Dir(fx.name), 0755); err != nil {
+				t.Fatalf("mkdir %s: %v", filepath.Dir(fx.name), err)
+			}
+			if err := os.WriteFile(fx.name, invalidUTF8NamesPDFContent(fx.variant), 0644); err != nil {
+				t.Fatalf("failed to create %s: %v", fx.name, err)
+			}
+			f, err := os.Open(fx.name)
+			if err != nil {
+				t.Fatalf("open %s: %v", fx.name, err)
+			}
+			ctx, err := pdfcpu_api.ReadContext(context.Background(), f, pdfcpu_model.NewStatelessConfiguration())
+			f.Close()
 			if err != nil {
 				os.Remove(fx.name)
 				t.Fatalf("%s is not valid according to pdfcpu: %v", fx.name, err)

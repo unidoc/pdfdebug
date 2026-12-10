@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -149,9 +150,9 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 	}
 	subtypeName, ok := subtypeObj.(pdfcpu_types.Name)
 	if !ok || string(subtypeName) != "Image" {
-		actual := fmt.Sprintf("%v", subtypeObj)
+		actual := subtypeText(subtypeObj)
 		if ok {
-			actual = string(subtypeName)
+			actual = nameText(string(subtypeName))
 		}
 		return &ImageData{
 			NodeID: nodeID,
@@ -221,7 +222,7 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 	if sd.FilterPipeline != nil {
 		names := make([]string, len(sd.FilterPipeline))
 		for i, f := range sd.FilterPipeline {
-			names[i] = f.Name
+			names[i] = nameText(f.Name)
 		}
 		result.Filter = strings.Join(names, ",")
 	}
@@ -356,7 +357,8 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 		return e
 	})
 	if err != nil {
-		result.Error = fmt.Sprintf("failed to render image: %v", err)
+		// pdfcpu's render errors can print the stream dict with raw name bytes.
+		result.Error = invalidBytesText(fmt.Sprintf("failed to render image: %v", err))
 		return result, nil, "", nil
 	}
 	if reader == nil {
@@ -671,6 +673,56 @@ func appendWarning(existing, addition string) string {
 	return existing + "; " + addition
 }
 
+// subtypeText renders a /Subtype value for the "not an image XObject"
+// message: names through nameText, references as "N G R", arrays and dicts
+// one level deep, and any other value with bytes that are not valid UTF-8
+// written as #xx.
+func subtypeText(obj pdfcpu_types.Object) string {
+	switch v := obj.(type) {
+	case pdfcpu_types.Name:
+		return "/" + nameText(string(v))
+	case pdfcpu_types.IndirectRef:
+		return v.PDFString()
+	case pdfcpu_types.Array:
+		var b strings.Builder
+		b.WriteString("[")
+		for _, e := range v {
+			b.WriteString(" ")
+			b.WriteString(subtypeElemText(e))
+		}
+		b.WriteString(" ]")
+		return b.String()
+	case pdfcpu_types.Dict:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		var b strings.Builder
+		b.WriteString("<<")
+		for _, k := range keys {
+			b.WriteString(" /" + nameText(k) + " ")
+			b.WriteString(subtypeElemText(v[k]))
+		}
+		b.WriteString(" >>")
+		return b.String()
+	default:
+		return invalidBytesText(fmt.Sprintf("%v", obj))
+	}
+}
+
+// subtypeElemText renders one element of a /Subtype array or dict, a nested
+// container collapsed to "[...]" or "<<...>>".
+func subtypeElemText(obj pdfcpu_types.Object) string {
+	switch obj.(type) {
+	case pdfcpu_types.Array:
+		return "[...]"
+	case pdfcpu_types.Dict:
+		return "<<...>>"
+	}
+	return subtypeText(obj)
+}
+
 // makeThumbnail turns full-resolution encoded image bytes into a base64 preview
 // bounded by maxThumbnailEdge, returning the preview's MIME type and pixel
 // dimensions. A source within the bound on both sides ships unchanged (its
@@ -923,11 +975,11 @@ func readImageDictMetadata(xrt *pdfcpu_model.XRefTable, sd *pdfcpu_types.StreamD
 		}
 		switch cs := deref.(type) {
 		case pdfcpu_types.Name:
-			f.colorSpace = string(cs)
+			f.colorSpace = nameText(string(cs))
 		case pdfcpu_types.Array:
 			if len(cs) > 0 {
 				if n, ok := cs[0].(pdfcpu_types.Name); ok {
-					f.colorSpace = string(n)
+					f.colorSpace = nameText(string(n))
 				}
 			}
 		}
@@ -937,7 +989,7 @@ func readImageDictMetadata(xrt *pdfcpu_model.XRefTable, sd *pdfcpu_types.StreamD
 	}
 
 	for _, fl := range sd.FilterPipeline {
-		f.filters = append(f.filters, fl.Name)
+		f.filters = append(f.filters, nameText(fl.Name))
 	}
 
 	f.components = declaredComponents(xrt, sd, -1)
