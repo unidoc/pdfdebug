@@ -119,7 +119,7 @@ func decodeBounded(sd *pdfcpu_types.StreamDict, limit int64, refuseUnmeasured bo
 	// silent one. The embedded path refuses it; the image path proceeds under its
 	// geometry-derived ceiling and relies on the post-decode backstop.
 	if !m.measured && refuseUnmeasured {
-		return nil, fmt.Errorf("%w: from %s", errPipelineUnmeasured, m.firstUnmeasured)
+		return nil, fmt.Errorf("%w: from %s", errPipelineUnmeasured, nameText(m.firstUnmeasured))
 	}
 
 	if err := safeCall(func() error { return decodeStream(sd) }); err != nil {
@@ -145,15 +145,16 @@ func decodeBounded(sd *pdfcpu_types.StreamDict, limit int64, refuseUnmeasured bo
 // a pipeline with a CCITTFaxDecode stage, a 4-component DCTDecode stage, or a
 // JPXDecode or JBIG2Decode stage before the last is not retried.
 //
-// Callers run it inside safeCall.
+// pdfcpu's error text quotes a filter name with its raw bytes, so the returned
+// error's text goes through invalidBytesText. Callers run it inside safeCall.
 func decodeStream(sd *pdfcpu_types.StreamDict) error {
 	err := sd.DecodeWithLimit(filter.DefaultMaxDecodeBytes)
 	if err == nil || !errors.Is(err, zlib.ErrChecksum) {
-		return err
+		return invalidBytesError(err)
 	}
 	content, ok := decodeToleratingChecksum(sd)
 	if !ok {
-		return err
+		return invalidBytesError(err)
 	}
 	sd.Content = content
 	return nil

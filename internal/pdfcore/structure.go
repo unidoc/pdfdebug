@@ -327,11 +327,11 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 				v := w.deref(rm[k])
 				to := nameOf(v)
 				if _, isName := v.(pdfcpu_types.Name); !isName {
-					w.problem(where, fmt.Sprintf("/RoleMap /%s maps to %s, not a name", k, objKind(v)))
+					w.problem(where, fmt.Sprintf("/RoleMap /%s maps to %s, not a name", nameText(k), objKind(v)))
 				} else {
 					w.roleMap[k] = to
 				}
-				r.RoleMap = append(r.RoleMap, RoleMapEntry{From: k, To: to})
+				r.RoleMap = append(r.RoleMap, RoleMapEntry{From: nameText(k), To: nameText(to)})
 			}
 		} else {
 			w.problem(where, fmt.Sprintf("/RoleMap is %s, not a dictionary", objKind(w.deref(o))))
@@ -543,7 +543,7 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, page int) *StructKid {
 			var parts []string
 			for _, key := range []string{"Type", "Subtype"} {
 				if s := nameOf(w.deref(td[key])); s != "" {
-					parts = append(parts, s)
+					parts = append(parts, nameText(s))
 				}
 			}
 			k.ObjType = strings.Join(parts, "/")
@@ -582,6 +582,9 @@ func (w *structureWalker) elementKid(d pdfcpu_types.Dict, ref *pdfcpu_types.Indi
 // readElement fills e from d and walks its kids.
 func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id string, parentPage, depth int) {
 	var errs []string
+	// rawS is the /S bytes, matched against the raw /RoleMap; e.S and
+	// e.MappedS carry the printed form.
+	var rawS string
 	sObj, hasS := d.Find("S")
 	sv := w.deref(sObj)
 	switch s, isName := sv.(pdfcpu_types.Name); {
@@ -592,15 +595,16 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	case s.Value() == "":
 		e.sErr = "/S is an empty name"
 	default:
-		e.S = s.Value()
+		rawS = s.Value()
+		e.S = nameText(rawS)
 	}
 	errs = appendErr(errs, e.sErr)
 	if typ := nameOf(w.deref(d["Type"])); typ != "" && typ != "StructElem" {
-		errs = append(errs, fmt.Sprintf("/Type /%s is not StructElem", typ))
+		errs = append(errs, fmt.Sprintf("/Type /%s is not StructElem", nameText(typ)))
 	}
-	if e.S != "" {
-		mapped, msg := w.mapRole(e.S)
-		e.MappedS = mapped
+	if rawS != "" {
+		mapped, msg := w.mapRole(rawS)
+		e.MappedS = nameText(mapped)
 		errs = appendErr(errs, msg)
 	}
 
@@ -638,12 +642,13 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	e.Kids = w.walkK(d["K"], id, e.Page, depth)
 }
 
-// mapRole follows s through /RoleMap until a name with no mapping. A cycle or
-// a mapping to the empty name stops the walk and is returned as msg with
+// mapRole follows the raw name s through /RoleMap until a name with no
+// mapping, and returns that raw name. A cycle or a mapping to the empty name
+// stops the walk and is returned as msg (names printed through nameText) with
 // mapped "".
 func (w *structureWalker) mapRole(s string) (mapped, msg string) {
 	seen := map[string]bool{s: true}
-	path := []string{s}
+	path := []string{nameText(s)}
 	cur := s
 	for {
 		to, ok := w.roleMap[cur]
@@ -651,9 +656,9 @@ func (w *structureWalker) mapRole(s string) (mapped, msg string) {
 			break
 		}
 		if to == "" {
-			return "", fmt.Sprintf("/RoleMap maps /%s to an empty name", cur)
+			return "", fmt.Sprintf("/RoleMap maps /%s to an empty name", nameText(cur))
 		}
-		path = append(path, to)
+		path = append(path, nameText(to))
 		if seen[to] {
 			return "", "/RoleMap cycle: " + strings.Join(path, " -> ")
 		}
@@ -746,7 +751,7 @@ func (w *structureWalker) elementRefOf(o pdfcpu_types.Object) (ref, s, msg strin
 		}
 		return ref, "", fmt.Sprintf("%s is %s, not an element", ref, objKind(target))
 	}
-	return ref, nameOf(w.deref(d["S"])), ""
+	return ref, nameText(nameOf(w.deref(d["S"]))), ""
 }
 
 // readOtherParentTree lists the ParentTree keys no page names.
@@ -855,11 +860,11 @@ func (w *structureWalker) propertyLookup(leaf *pageLeaf) propertyLookup {
 	return func(name string) (pdfcpu_types.Object, error) {
 		entry, found := props.Find(name)
 		if !found {
-			return nil, fmt.Errorf("property list /%s not found in /Resources /Properties", name)
+			return nil, fmt.Errorf("property list /%s not found in /Resources /Properties", nameText(name))
 		}
 		pl, ok := w.deref(entry).(pdfcpu_types.Dict)
 		if !ok {
-			return nil, fmt.Errorf("property list /%s is %s, not a dictionary", name, objKind(w.deref(entry)))
+			return nil, fmt.Errorf("property list /%s is %s, not a dictionary", nameText(name), objKind(w.deref(entry)))
 		}
 		mcid, found := pl.Find("MCID")
 		if !found {
@@ -867,7 +872,7 @@ func (w *structureWalker) propertyLookup(leaf *pageLeaf) propertyLookup {
 		}
 		v := w.deref(mcid)
 		if v == nil {
-			return nil, fmt.Errorf("/MCID in property list /%s does not resolve to an object", name)
+			return nil, fmt.Errorf("/MCID in property list /%s does not resolve to an object", nameText(name))
 		}
 		return v, nil
 	}

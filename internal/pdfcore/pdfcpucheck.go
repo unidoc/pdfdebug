@@ -183,8 +183,10 @@ func pdfcpuResult(doc *DocumentState, run pdfcpuRun) *ValidationResult {
 		objNrs = append(objNrs, n.ObjectNumber)
 	}
 	gens := displayedGenerations(doc, objNrs)
+	// pdfcpu quotes names in its prose with their raw bytes; invalidBytesText
+	// keeps any byte that is not valid UTF-8 as #xx.
 	hit := func(message string, objNr int) ruleHit {
-		h := ruleHit{message: message}
+		h := ruleHit{message: invalidBytesText(message)}
 		if gen, ok := gens[objNr]; ok {
 			h.objRef = fmt.Sprintf("%d %d R", objNr, gen)
 			h.objNodeID = fmt.Sprintf("obj:%d:%d", gen, objNr)

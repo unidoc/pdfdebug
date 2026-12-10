@@ -76,7 +76,8 @@ type SignatureField struct {
 	// RepeatedRefsOmitted counts the repeated refs past the cap on
 	// RepeatedRefs that are not listed; 0 when none.
 	RepeatedRefsOmitted int `json:"repeatedRefsOmitted,omitempty"`
-	// SubFilter is the raw /SubFilter name (e.g. adbe.pkcs7.detached).
+	// SubFilter is the /SubFilter name printed through nameText (e.g.
+	// adbe.pkcs7.detached).
 	SubFilter string `json:"subFilter"`
 	// Type is "signature", or "document-timestamp" for ETSI.RFC3161 tokens.
 	Type string `json:"type"`
@@ -598,7 +599,7 @@ func buildSignatureField(doc *DocumentState, hr *sigWalk, field pdfcpu_types.Dic
 	f.Notes = append(f.Notes, trustNote)
 
 	if n, ok := dereference(doc, sig["SubFilter"]).(pdfcpu_types.Name); ok {
-		f.SubFilter = n.Value()
+		f.SubFilter = nameText(n.Value())
 	}
 	if raw := textStringOrRaw(dereference(doc, sig["M"])); raw != "" {
 		f.SigningTimeRaw = raw

@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 
+	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
+
 	"unidoc-pdf-debugger/internal/pdfcore"
 )
 
@@ -281,7 +283,9 @@ func resolveStreamNode(inspector *pdfcore.Inspector, info *pdfcore.DocumentInfo,
 			writeJSONError(os.Stderr, err.Error())
 			return "", 0, 2
 		}
-		entry, ok := resources[flags.xobject]
+		// The argument is the printed name (--json form) or the raw bytes.
+		key, ok := pdfcore.LookupNameKey(resources, flags.xobject)
+		entry := resources[key]
 		if !ok || entry.NodeID == "" {
 			writeJSONError(os.Stderr, fmt.Sprintf("XObject %q not found in resources", flags.xobject))
 			return "", 0, 2
@@ -406,15 +410,19 @@ func emitOps(inspector *pdfcore.Inspector, result *pdfcore.ContentStreamData, pa
 }
 
 // classifyDo attaches resourceType + objectRef to a Do op when its name operand
-// resolves to a page XObject whose /Subtype is /Image or /Form. A name that
-// does not resolve, or whose /Subtype is neither, leaves the op unannotated
-// (does not crash, does not mislabel).
+// resolves to a page XObject whose /Subtype is /Image or /Form. The operand is
+// #xx-decoded first, as the parser decodes resource keys. A name that does not
+// resolve, or whose /Subtype is neither, leaves the op unannotated (does not
+// crash, does not mislabel).
 func classifyDo(line *opsLine, resources map[string]pdfcore.XObjectInfo) {
 	for _, p := range line.Params {
 		if len(p) == 0 || p[0] != '/' {
 			continue
 		}
 		name := p[1:] // strip leading "/"
+		if decoded, err := pdfcpu_types.DecodeName(name); err == nil {
+			name = decoded
+		}
 		info, ok := resources[name]
 		if !ok {
 			continue

@@ -194,7 +194,7 @@ func bdcRow(operands []Token, opStreams []int, op Token, opStream int, props pro
 		if n, isInt := mcid.(pdfcpu_types.Integer); isInt {
 			setMCID(&row, int(n))
 		} else {
-			row.Err = fmt.Sprintf("/MCID in property list /%s is %s, not an integer", name, objKind(mcid))
+			row.Err = fmt.Sprintf("/MCID in property list /%s is %s, not an integer", nameText(name), objKind(mcid))
 		}
 		return row, true
 	}

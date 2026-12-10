@@ -273,7 +273,7 @@ func writeDict(w *sourceWriter, d pdfcpu_types.Dict, depth int) {
 		mark := w.snapshot()
 		w.WriteString(inner)
 		w.WriteString("/")
-		w.WriteString(k)
+		w.WriteString(nameText(k))
 		w.WriteString(" ")
 		writeValue(w, d[k], depth+1)
 		w.WriteString("\n")
@@ -397,12 +397,13 @@ func writeValue(w *sourceWriter, val pdfcpu_types.Object, depth int) {
 	}
 }
 
-// writeScalar renders a scalar value in canonical PDF syntax.
+// writeScalar renders a scalar value in canonical PDF syntax. A name goes
+// through nameText.
 func writeScalar(w *sourceWriter, val pdfcpu_types.Object) {
 	switch v := val.(type) {
 	case pdfcpu_types.Name:
 		w.WriteString("/")
-		w.WriteString(string(v))
+		w.WriteString(nameText(string(v)))
 	case pdfcpu_types.StringLiteral:
 		w.WriteString("(")
 		w.WriteString(string(v))

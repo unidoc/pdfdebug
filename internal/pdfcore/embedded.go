@@ -155,7 +155,7 @@ func embeddedFileFromFilespec(doc *DocumentState, fs pdfcpu_types.Dict, fsRef st
 	}
 
 	if rel, ok := fs["AFRelationship"].(pdfcpu_types.Name); ok {
-		ef.AFRelationship = rel.Value()
+		ef.AFRelationship = nameText(rel.Value())
 	}
 
 	// Resolve the /EF /F (or /UF) embedded-file stream ref.
@@ -181,13 +181,9 @@ func embeddedFileFromFilespec(doc *DocumentState, fs pdfcpu_types.Dict, fsRef st
 
 	if subObj, ok := sd.Dict["Subtype"]; ok {
 		if name, ok := subObj.(pdfcpu_types.Name); ok {
-			// Decode #2F-style escapes (e.g. /text#2Fxml -> text/xml). DecodeName
-			// is a no-op on names without escapes.
-			if decoded, decErr := pdfcpu_types.DecodeName(name.String()); decErr == nil {
-				ef.Subtype = decoded
-			} else {
-				ef.Subtype = name.Value()
-			}
+			// The parser has already decoded #2F-style escapes (/text#2Fxml is
+			// text/xml).
+			ef.Subtype = nameText(name.Value())
 		}
 	}
 

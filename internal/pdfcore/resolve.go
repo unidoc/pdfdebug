@@ -106,7 +106,7 @@ func resolveChildren(doc *DocumentState, obj pdfcpu_types.Object, depth, maxDept
 		slices.Sort(keys)
 		children := make([]*ResolvedNode, 0, len(d))
 		for _, k := range keys {
-			children = append(children, resolveValue(doc, k, d[k], depth, maxDepth, visited))
+			children = append(children, resolveValue(doc, nameText(k), d[k], depth, maxDepth, visited))
 		}
 		return children
 	}
@@ -253,7 +253,7 @@ func (ins *Inspector) GetXObjectResources(tabID, nodeID string) (map[string]XObj
 		if derefErr == nil && resolved != nil {
 			if rd := asDict(resolved); rd != nil {
 				if st, ok := rd["Subtype"].(pdfcpu_types.Name); ok {
-					info.Subtype = string(st)
+					info.Subtype = nameText(string(st))
 				}
 			}
 		}

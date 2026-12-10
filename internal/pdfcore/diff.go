@@ -310,7 +310,9 @@ func (dc *diffContext) diffPresent(path string, left, right pdfcpu_types.Object,
 // Those same collisions would then print the identical text on both sides of a
 // changed row, so a changed node whose two decoded summaries are equal falls
 // back to the byte-exact renderings: the common case stays readable and the
-// collision case says what actually differs. The fallback keeps the carve-out:
+// collision case says what actually differs. A collision that comes from a
+// key or name holding a space or '/' still prints alike, because summaries
+// print names through nameText. The fallback keeps the carve-out:
 // a binary string still renders as its stand-in, so two signatures whose only
 // difference is inside the DER stay a changed row carrying two matching
 // stand-ins rather than the blob. The carve-out is re-derived per key inside a
@@ -325,8 +327,8 @@ func scalarLeaf(path, kind string, left, right pdfcpu_types.Object, binary bool)
 	if leftRaw != rightRaw {
 		status = "changed"
 		if leftSummary == rightSummary {
-			leftSummary = summarizeWith(left, binary, diffFallbackScalar)
-			rightSummary = summarizeWith(right, binary, diffFallbackScalar)
+			leftSummary = summarizeWith(left, binary, diffFallbackScalar, nameText)
+			rightSummary = summarizeWith(right, binary, diffFallbackScalar, nameText)
 		}
 	}
 	return &DiffNode{
@@ -364,7 +366,7 @@ func (dc *diffContext) diffDict(path string, ld, rd pdfcpu_types.Dict, kind stri
 		}
 		lv, lok := ld[k]
 		rv, rok := rd[k]
-		childPath := path + "/" + k
+		childPath := path + "/" + nameText(k)
 		// The carve-out is decided on whichever side carries the signature
 		// shape: a dictionary that gained /ByteRange on the right must not spill
 		// its DER onto the row because the left side was not yet a signature.
@@ -380,7 +382,7 @@ func (dc *diffContext) diffDict(path string, ld, rd pdfcpu_types.Dict, kind stri
 		}
 		node.Children = append(node.Children, child)
 		if child.Status != "unchanged" {
-			changedKeys = append(changedKeys, k)
+			changedKeys = append(changedKeys, nameText(k))
 		}
 	}
 
@@ -676,14 +678,17 @@ func infoEqual(a, b map[string]string) bool {
 // re-derives the flag per key from the dict it is summarizing; an array element
 // inherits its array's.
 func diffSummarize(obj pdfcpu_types.Object, binary bool) string {
-	return summarizeWith(obj, binary, diffDisplayScalar)
+	return summarizeWith(obj, binary, diffDisplayScalar, nameText)
 }
 
 // diffCompare renders the byte-exact counterpart of diffSummarize, and is the
 // only rendering the changed/unchanged decision may use. Keeping the decode out
 // of it is what stops a decode collision from hiding a real byte difference.
+// Names and dict keys render in canonicalName form, a lossless encoding of
+// their raw bytes with no white space or delimiter, never through nameText, so
+// a key or name holding a space or '/' cannot read as two tokens.
 func diffCompare(obj pdfcpu_types.Object) string {
-	return summarizeWith(obj, false, diffCompareScalar)
+	return summarizeWith(obj, false, diffCompareScalar, canonicalName)
 }
 
 // diffDisplayScalar renders a scalar for a displayed summary: a carved-out
@@ -697,8 +702,11 @@ func diffDisplayScalar(obj pdfcpu_types.Object, binary bool) string {
 
 // diffCompareScalar renders a scalar for the changed/unchanged decision. The
 // carve-out is a display concern, so the flag is ignored and two signatures
-// still compare on their bytes.
+// still compare on their bytes. A name is '/' plus its canonicalName form.
 func diffCompareScalar(obj pdfcpu_types.Object, _ bool) string {
+	if n, ok := obj.(pdfcpu_types.Name); ok {
+		return "/" + canonicalName(string(n))
+	}
 	return scalarRaw(obj)
 }
 
@@ -713,18 +721,19 @@ func diffFallbackScalar(obj pdfcpu_types.Object, binary bool) string {
 	return scalarRaw(obj)
 }
 
-// summarizeWith is diffSummarize's body, parameterized by the scalar renderer
-// so the displayed and the compared summary differ in exactly one place.
-func summarizeWith(obj pdfcpu_types.Object, binary bool, renderScalar func(pdfcpu_types.Object, bool) string) string {
+// summarizeWith is diffSummarize's body, parameterized by the scalar and the
+// dict-key renderer so the displayed and the compared summary differ only
+// there.
+func summarizeWith(obj pdfcpu_types.Object, binary bool, renderScalar func(pdfcpu_types.Object, bool) string, keyText func(string) string) string {
 	switch v := obj.(type) {
 	case pdfcpu_types.Dict:
-		return dictSummary(v, renderScalar)
+		return dictSummary(v, renderScalar, keyText)
 	case pdfcpu_types.StreamDict:
-		return dictSummary(v.Dict, renderScalar) + " stream"
+		return dictSummary(v.Dict, renderScalar, keyText) + " stream"
 	case pdfcpu_types.ObjectStreamDict:
-		return dictSummary(v.StreamDict.Dict, renderScalar) + " stream"
+		return dictSummary(v.StreamDict.Dict, renderScalar, keyText) + " stream"
 	case pdfcpu_types.XRefStreamDict:
-		return dictSummary(v.StreamDict.Dict, renderScalar) + " stream"
+		return dictSummary(v.StreamDict.Dict, renderScalar, keyText) + " stream"
 	case pdfcpu_types.Array:
 		return arraySummary(v, binary, renderScalar)
 	case pdfcpu_types.IndirectRef:
@@ -737,7 +746,7 @@ func summarizeWith(obj pdfcpu_types.Object, binary bool, renderScalar func(pdfcp
 // dictSummary renders a shallow "<< /K v ... >>" repr with sorted keys. Each
 // entry's carve-out is decided from the dict being summarized, so a signature
 // dict shown one level up still stands its /Contents down.
-func dictSummary(d pdfcpu_types.Dict, renderScalar func(pdfcpu_types.Object, bool) string) string {
+func dictSummary(d pdfcpu_types.Dict, renderScalar func(pdfcpu_types.Object, bool) string, keyText func(string) string) string {
 	keys := make([]string, 0, len(d))
 	for k := range d {
 		keys = append(keys, k)
@@ -747,7 +756,7 @@ func dictSummary(d pdfcpu_types.Dict, renderScalar func(pdfcpu_types.Object, boo
 	b.WriteString("<<")
 	for _, k := range keys {
 		b.WriteString(" /")
-		b.WriteString(k)
+		b.WriteString(keyText(k))
 		b.WriteString(" ")
 		b.WriteString(shallowValue(d[k], binaryStringKey(d, k), renderScalar))
 	}

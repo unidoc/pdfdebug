@@ -174,7 +174,7 @@ func scanContainerForRefs(
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			subPath := joinPath(pathPrefix, "/"+k)
+			subPath := joinPath(pathPrefix, "/"+nameText(k))
 			handleValueForRefs(doc, v[k], parentNodeID, parentRef, parentType, parentPathFromRoot, subPath, out, queue, visited)
 		}
 	case pdfcpu_types.StreamDict:
@@ -302,8 +302,8 @@ func catalogIndirectRef(doc *DocumentState) (pdfcpu_types.IndirectRef, bool) {
 	return *root, true
 }
 
-// dictTypeName returns the /Type value of the object's dict (if any) as
-// *string. Nil means "key absent" so the frontend can omit the column;
+// dictTypeName returns the /Type value of the object's dict (if any), printed
+// through nameText, as *string. Nil means "key absent" so the frontend can omit the column;
 // callers must NOT collapse nil to "" because empty-string Names exist.
 func dictTypeName(obj pdfcpu_types.Object) *string {
 	d := asDict(obj)
@@ -318,7 +318,7 @@ func dictTypeName(obj pdfcpu_types.Object) *string {
 	if !ok {
 		return nil
 	}
-	s := string(name)
+	s := nameText(string(name))
 	return &s
 }
 

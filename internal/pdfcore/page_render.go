@@ -185,7 +185,7 @@ func classifyResources(doc *DocumentState, resources pdfcpu_types.Dict) resource
 // ExtGStateInfo: BM (blend mode), ca/CA (alphas), and SMask (None vs a resolved
 // soft-mask descriptor). STRUCTURAL ONLY. Caller holds doc.pdfMu.
 func classifyExtGState(doc *DocumentState, name string, val pdfcpu_types.Object) ExtGStateInfo {
-	info := ExtGStateInfo{Name: name}
+	info := ExtGStateInfo{Name: nameText(name)}
 	resolved := val
 	if ref, ok := val.(pdfcpu_types.IndirectRef); ok {
 		info.Ref = refStr(ref.ObjectNumber.Value(), ref.GenerationNumber.Value())
@@ -213,16 +213,16 @@ func classifyExtGState(doc *DocumentState, name string, val pdfcpu_types.Object)
 }
 
 // blendModeName returns the blend-mode name from a /BM value: a Name renders
-// verbatim; the rarely-used /BM array (mode fallback list) renders as its first
-// name.
+// through nameText; the rarely-used /BM array (mode fallback list) renders as
+// its first name.
 func blendModeName(bm pdfcpu_types.Object) string {
 	switch v := bm.(type) {
 	case pdfcpu_types.Name:
-		return string(v)
+		return nameText(string(v))
 	case pdfcpu_types.Array:
 		if len(v) > 0 {
 			if n, ok := v[0].(pdfcpu_types.Name); ok {
-				return string(n)
+				return nameText(string(n))
 			}
 		}
 	}
@@ -239,7 +239,7 @@ func classifySMask(doc *DocumentState, sm pdfcpu_types.Object) any {
 		resolved = derefObject(doc, ref)
 	}
 	if n, ok := resolved.(pdfcpu_types.Name); ok {
-		return string(n) // typically /None
+		return nameText(string(n)) // typically /None
 	}
 	d := asDict(resolved)
 	if d == nil {
@@ -247,7 +247,7 @@ func classifySMask(doc *DocumentState, sm pdfcpu_types.Object) any {
 	}
 	desc := &SMaskDescriptor{}
 	if s, ok := d["S"].(pdfcpu_types.Name); ok {
-		desc.S = string(s)
+		desc.S = nameText(string(s))
 	}
 	if g, ok := d["G"].(pdfcpu_types.IndirectRef); ok {
 		desc.GRef = refStr(g.ObjectNumber.Value(), g.GenerationNumber.Value())
@@ -265,7 +265,7 @@ func classifySMask(doc *DocumentState, sm pdfcpu_types.Object) any {
 // XObjectRenderInfo and, for a Form XObject, a non-nil formRef so the caller can
 // recurse into the form's own resources. Caller holds doc.pdfMu.
 func classifyXObject(doc *DocumentState, name string, val pdfcpu_types.Object) (XObjectRenderInfo, *formRef) {
-	xi := XObjectRenderInfo{Name: name}
+	xi := XObjectRenderInfo{Name: nameText(name)}
 	resolved := val
 	var num, gen int
 	var haveRef bool
@@ -281,7 +281,7 @@ func classifyXObject(doc *DocumentState, name string, val pdfcpu_types.Object) (
 		return xi, nil
 	}
 	if st, ok := d["Subtype"].(pdfcpu_types.Name); ok {
-		xi.Subtype = string(st)
+		xi.Subtype = nameText(string(st))
 	}
 
 	switch xi.Subtype {
@@ -319,7 +319,7 @@ func classifyGroup(doc *DocumentState, val pdfcpu_types.Object) *GroupInfo {
 	}
 	g := &GroupInfo{}
 	if s, ok := d["S"].(pdfcpu_types.Name); ok {
-		g.S = string(s)
+		g.S = nameText(string(s))
 	}
 	if cs := classifyColorSpace(doc, d["CS"]); cs != nil {
 		g.CS = cs.Family
@@ -364,7 +364,7 @@ func classifyColorSpaceDepth(doc *DocumentState, val pdfcpu_types.Object, depth 
 
 	switch cs := resolved.(type) {
 	case pdfcpu_types.Name:
-		return &ColorSpaceInfo{Family: string(cs)}
+		return &ColorSpaceInfo{Family: nameText(string(cs))}
 	case pdfcpu_types.Array:
 		if len(cs) == 0 {
 			return nil
@@ -373,7 +373,7 @@ func classifyColorSpaceDepth(doc *DocumentState, val pdfcpu_types.Object, depth 
 		if !ok {
 			return nil
 		}
-		info := &ColorSpaceInfo{Family: string(family)}
+		info := &ColorSpaceInfo{Family: nameText(string(family))}
 		switch string(family) {
 		case "ICCBased":
 			classifyICCBased(doc, cs, info, depth)
@@ -465,7 +465,7 @@ func functionType(doc *DocumentState, val pdfcpu_types.Object) int {
 // STRUCTURAL ONLY - no tiling-content walk, no shading-function evaluation.
 // Caller holds doc.pdfMu.
 func classifyPattern(doc *DocumentState, name string, val pdfcpu_types.Object) PatternInfo {
-	pi := PatternInfo{Name: name}
+	pi := PatternInfo{Name: nameText(name)}
 	resolved := val
 	if ref, ok := val.(pdfcpu_types.IndirectRef); ok {
 		pi.Ref = refStr(ref.ObjectNumber.Value(), ref.GenerationNumber.Value())
@@ -484,7 +484,7 @@ func classifyPattern(doc *DocumentState, name string, val pdfcpu_types.Object) P
 // classifyShading reads a /Resources/Shading entry: name, ref, /ShadingType.
 // STRUCTURAL ONLY - no shading-function evaluation. Caller holds doc.pdfMu.
 func classifyShading(doc *DocumentState, name string, val pdfcpu_types.Object) ShadingInfo {
-	si := ShadingInfo{Name: name}
+	si := ShadingInfo{Name: nameText(name)}
 	resolved := val
 	if ref, ok := val.(pdfcpu_types.IndirectRef); ok {
 		si.Ref = refStr(ref.ObjectNumber.Value(), ref.GenerationNumber.Value())
@@ -521,7 +521,7 @@ func walkForms(doc *DocumentState, forms []formRef, depth int, onPath map[string
 	}
 	out := make([]FormRenderInfo, 0, len(forms))
 	for _, fr := range forms {
-		node := FormRenderInfo{Name: fr.name, Ref: fr.ref}
+		node := FormRenderInfo{Name: nameText(fr.name), Ref: fr.ref}
 		key := refKey(fr.num, fr.gen)
 
 		// Cycle: this form is already on the current walk path (self-reference or a

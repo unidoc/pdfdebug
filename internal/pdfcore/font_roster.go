@@ -71,7 +71,7 @@ func (ins *Inspector) GetFontResourceMap(tabID, nodeID string) (*FontResourceMap
 func buildFontRoster(doc *DocumentState, nodeID string, d pdfcpu_types.Dict) *FontResourceMap {
 	entries := make([]FontRosterEntry, 0, len(d))
 	for key, val := range d {
-		entry := FontRosterEntry{Name: key}
+		entry := FontRosterEntry{Name: nameText(key)}
 
 		// Capture the indirect-ref form before dereferencing so we can render
 		// the per-row "N G R" badge even when the resolved dict is unresolved.
@@ -143,7 +143,7 @@ func encodingSummaryForDict(doc *DocumentState, d pdfcpu_types.Dict) string {
 	v = dereferenceIfRef(doc, v)
 	switch x := v.(type) {
 	case pdfcpu_types.Name:
-		return "/" + string(x)
+		return "/" + nameText(string(x))
 	case pdfcpu_types.Dict:
 		if _, hasDiffs := x["Differences"]; hasDiffs {
 			return "Differences"

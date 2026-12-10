@@ -57,7 +57,8 @@ func (ins *Inspector) GetTreeRoot(tabID string) (*TreeNode, error) {
 
 // extractTypeName returns the literal /Type value of a dict (or wrapped
 // stream-dict), "" when the key is absent. Strict: no inference from /Subtype
-// or any other heuristic -- only the raw /Type name is reported.
+// or any other heuristic -- only the /Type name is reported, printed through
+// nameText.
 func extractTypeName(obj pdfcpu_types.Object) string {
 	d := asDict(obj)
 	if d == nil {
@@ -71,7 +72,7 @@ func extractTypeName(obj pdfcpu_types.Object) string {
 	if !ok {
 		return ""
 	}
-	return string(name)
+	return nameText(string(name))
 }
 
 // GetChildren returns the immediate child tree nodes for a given node ID.
@@ -160,7 +161,7 @@ func buildDictChildren(doc *DocumentState, parentID string, d pdfcpu_types.Dict)
 			return nil
 		})
 		if err != nil {
-			node = makeErrorNode(fmt.Sprintf("dict:%s:%s", parentID, bareKey), "/"+bareKey, err)
+			node = makeErrorNode(fmt.Sprintf("dict:%s:%s", parentID, nameText(bareKey)), "/"+nameText(bareKey), err)
 		}
 		nodes = append(nodes, node)
 	}
@@ -177,7 +178,7 @@ func buildChildFromDictEntry(doc *DocumentState, parentID, bareKey string, val p
 		return &TreeNode{
 			ID:          id,
 			Label:       label,
-			RawKey:      "/" + bareKey,
+			RawKey:      "/" + nameText(bareKey),
 			NodeType:    nodeType,
 			ValueType:   valueType,
 			HasChildren: hasChildren,
@@ -188,8 +189,10 @@ func buildChildFromDictEntry(doc *DocumentState, parentID, bareKey string, val p
 		}
 	}
 
-	id := fmt.Sprintf("dict:%s:%s", parentID, bareKey)
-	node := buildTreeNode(id, "/"+bareKey, bareKey, val, binaryStringKey(parent, bareKey))
+	// The key segment of a dict: ID is the printed key; resolveNodeObjectDepth
+	// maps it back to the raw key.
+	id := fmt.Sprintf("dict:%s:%s", parentID, nameText(bareKey))
+	node := buildTreeNode(id, "/"+nameText(bareKey), bareKey, val, binaryStringKey(parent, bareKey))
 	// Inline dicts can still carry a /Type entry; surface it so dedup works for
 	// non-indirect dicts too (e.g. /Resources dict inline with /Type).
 	node.TypeName = extractTypeName(val)
@@ -419,7 +422,7 @@ func semanticLabel(bareKey string, obj pdfcpu_types.Object) string {
 	}
 
 	if bareKey != "" {
-		return bareKey
+		return nameText(bareKey)
 	}
 	// Only produce a display label for scalars. Container types (dict, array,
 	// stream) return "" so buildTreeNode falls back to rawKey (e.g. "[0]").
@@ -436,7 +439,7 @@ func fontLabel(obj pdfcpu_types.Object) string {
 	if d := asDict(obj); d != nil {
 		if bf, ok := d["BaseFont"]; ok {
 			if name, ok := bf.(pdfcpu_types.Name); ok {
-				return "Font: " + string(name)
+				return "Font: " + nameText(string(name))
 			}
 		}
 	}
@@ -581,10 +584,11 @@ func resolveNodeObjectDepth(doc *DocumentState, nodeID string, depth int) (pdfcp
 		if d == nil {
 			return nil, fmt.Errorf("parent %q is not a dict", parentID)
 		}
-		val, ok := d[lastPart]
+		key, ok := LookupNameKey(d, lastPart)
 		if !ok {
 			return nil, fmt.Errorf("key %q not found in dict %q", lastPart, parentID)
 		}
+		val := d[key]
 		// If the value is an IndirectRef, dereference it
 		if ref, ok := val.(pdfcpu_types.IndirectRef); ok {
 			resolved, err := doc.PDFContext.Dereference(ref)

@@ -694,7 +694,7 @@ func nameOf(o pdfcpu_types.Object) string {
 // name, the object kind otherwise.
 func typeValueLabel(o pdfcpu_types.Object) string {
 	if n, ok := o.(pdfcpu_types.Name); ok {
-		return "/" + n.Value()
+		return "/" + nameText(n.Value())
 	}
 	return typeLabel(o)
 }

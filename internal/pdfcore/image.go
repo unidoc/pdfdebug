@@ -149,9 +149,15 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 	}
 	subtypeName, ok := subtypeObj.(pdfcpu_types.Name)
 	if !ok || string(subtypeName) != "Image" {
-		actual := fmt.Sprintf("%v", subtypeObj)
-		if ok {
-			actual = string(subtypeName)
+		// A name, or a name inside an array or dict, prints through nameText.
+		var actual string
+		switch v := subtypeObj.(type) {
+		case pdfcpu_types.Name:
+			actual = nameText(string(v))
+		case pdfcpu_types.Array, pdfcpu_types.Dict:
+			actual = diffSummarize(v, false)
+		default:
+			actual = fmt.Sprintf("%v", subtypeObj)
 		}
 		return &ImageData{
 			NodeID: nodeID,
@@ -221,7 +227,7 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 	if sd.FilterPipeline != nil {
 		names := make([]string, len(sd.FilterPipeline))
 		for i, f := range sd.FilterPipeline {
-			names[i] = f.Name
+			names[i] = nameText(f.Name)
 		}
 		result.Filter = strings.Join(names, ",")
 	}
@@ -356,7 +362,8 @@ func (ins *Inspector) renderImage(ctx context.Context, tabID, nodeID string) (*I
 		return e
 	})
 	if err != nil {
-		result.Error = fmt.Sprintf("failed to render image: %v", err)
+		// pdfcpu's render errors can print the stream dict with raw name bytes.
+		result.Error = invalidBytesText(fmt.Sprintf("failed to render image: %v", err))
 		return result, nil, "", nil
 	}
 	if reader == nil {
@@ -923,11 +930,11 @@ func readImageDictMetadata(xrt *pdfcpu_model.XRefTable, sd *pdfcpu_types.StreamD
 		}
 		switch cs := deref.(type) {
 		case pdfcpu_types.Name:
-			f.colorSpace = string(cs)
+			f.colorSpace = nameText(string(cs))
 		case pdfcpu_types.Array:
 			if len(cs) > 0 {
 				if n, ok := cs[0].(pdfcpu_types.Name); ok {
-					f.colorSpace = string(n)
+					f.colorSpace = nameText(string(n))
 				}
 			}
 		}
@@ -937,7 +944,7 @@ func readImageDictMetadata(xrt *pdfcpu_model.XRefTable, sd *pdfcpu_types.StreamD
 	}
 
 	for _, fl := range sd.FilterPipeline {
-		f.filters = append(f.filters, fl.Name)
+		f.filters = append(f.filters, nameText(fl.Name))
 	}
 
 	f.components = declaredComponents(xrt, sd, -1)

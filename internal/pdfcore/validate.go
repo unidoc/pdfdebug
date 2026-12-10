@@ -911,10 +911,11 @@ func readCatalog(doc *DocumentState) (pdfcpu_types.Dict, error) {
 	return cat, nil
 }
 
-// dictName returns the /Name value of d[key] (dereferenced), or "".
+// dictName returns the name value of d[key] (dereferenced), printed through
+// nameText, or "".
 func dictName(doc *DocumentState, d pdfcpu_types.Dict, key string) string {
 	if n, ok := dereference(doc, d[key]).(pdfcpu_types.Name); ok {
-		return n.Value()
+		return nameText(n.Value())
 	}
 	return ""
 }
@@ -1017,7 +1018,7 @@ func formsUseDeviceColor(doc *DocumentState, resources pdfcpu_types.Dict, depth,
 			return true
 		}
 		if err != nil {
-			*unread = append(*unread, fmt.Sprintf("form XObject /%s on page %d", name, pageNum))
+			*unread = append(*unread, fmt.Sprintf("form XObject /%s on page %d", nameText(name), pageNum))
 		}
 		if formsUseDeviceColor(doc, asDict(dereference(doc, sd.Dict["Resources"])), depth+1, pageNum, unread) {
 			return true

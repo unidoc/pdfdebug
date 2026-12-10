@@ -14,26 +14,29 @@ import (
 // JSON), the object detail view and the structural diff. Two renderings of the
 // same object live here, kept apart on purpose:
 //
-//   - scalarRaw is the byte-exact stored form, PDF delimiters included. It
-//     drives the diff's changed/unchanged decision and ValueEntry.Raw.
+//   - scalarRaw is the stored form, PDF delimiters included, with names
+//     printed through nameText. It feeds ValueEntry.Raw and the diff's
+//     displayed summaries; the diff's changed/unchanged decision renders
+//     names losslessly from their raw bytes instead (diffCompare).
 //   - scalarText is what a reader sees: text strings decoded per ISO 32000-1
 //     7.9.2.2 through textstring.go, every other scalar identical to scalarRaw.
 //
 // dump source keeps its own serializer (writeScalar, objectsource.go): it emits
-// PDF syntax rather than rendering for a reader, and its bytes are frozen.
+// PDF syntax rather than rendering for a reader, and its bytes are frozen
+// apart from names, which go through nameText.
 
 // TreeValueCap is the number of runes a plain-text tree row emits for a scalar
 // value before it elides. Fixed rather than terminal-width-adaptive so piped
 // output and CI output agree.
 const TreeValueCap = 80
 
-// scalarRaw renders a PDF scalar in its byte-exact stored form. The arms that
-// can carry arbitrary bytes pass through utf8Safe, because every consumer of
+// scalarRaw renders a PDF scalar in its stored form. A name goes through
+// nameText and the string arms through utf8Safe, because every consumer of
 // this rendering reaches a reader through JSON.
 func scalarRaw(obj pdfcpu_types.Object) string {
 	switch v := obj.(type) {
 	case pdfcpu_types.Name:
-		return utf8Safe("/" + string(v))
+		return "/" + nameText(string(v))
 	case pdfcpu_types.StringLiteral:
 		return utf8Safe("(" + string(v) + ")")
 	case pdfcpu_types.HexLiteral:

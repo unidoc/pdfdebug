@@ -182,7 +182,7 @@ func effectiveMethods(encrypt pdfcpu_types.Dict, v int) (stream, str, file strin
 		}
 		entry, ok := cf[name].(pdfcpu_types.Dict)
 		if !ok {
-			return "unknown filter " + name
+			return "unknown filter " + nameText(name)
 		}
 		if cfm := entry["CFM"]; cfm != nil {
 			if _, isName := cfm.(pdfcpu_types.Name); !isName {
@@ -195,7 +195,7 @@ func effectiveMethods(encrypt pdfcpu_types.Dict, v int) (stream, str, file strin
 		case "V2":
 			return "RC4"
 		default:
-			return cfm
+			return nameText(cfm)
 		}
 	}
 	stmF, stmOK := filterName("StmF")
@@ -540,7 +540,7 @@ func fillEncryptionSummary(s *EncryptionSummary, enc pdfcpu_types.Dict, doc *Doc
 			return ""
 		}
 		if n, ok := d[key].(pdfcpu_types.Name); ok {
-			return n.Value()
+			return nameText(n.Value())
 		}
 		warnings = append(warnings, fmt.Sprintf("%s/%s is not a name", where, key))
 		return ""
@@ -575,20 +575,20 @@ func fillEncryptionSummary(s *EncryptionSummary, enc pdfcpu_types.Dict, doc *Doc
 		}
 		for _, cfName := range slices.Sorted(maps.Keys(cf)) {
 			if ref, isRef := cf[cfName].(pdfcpu_types.IndirectRef); isRef {
-				warnings = append(warnings, fmt.Sprintf("/CF entry %s %s does not resolve", cfName, refString(ref)))
+				warnings = append(warnings, fmt.Sprintf("/CF entry %s %s does not resolve", nameText(cfName), refString(ref)))
 				delete(cf, cfName)
 				continue
 			}
 			entry := directDict(doc, cf[cfName])
 			if entry == nil {
-				warnings = append(warnings, fmt.Sprintf("/CF entry %s is not a dictionary", cfName))
+				warnings = append(warnings, fmt.Sprintf("/CF entry %s is not a dictionary", nameText(cfName)))
 				delete(cf, cfName)
 				continue
 			}
 			cf[cfName] = entry
-			where := "/CF entry " + cfName + " "
+			where := "/CF entry " + nameText(cfName) + " "
 			s.CryptFilters = append(s.CryptFilters, CryptFilter{
-				Name:      cfName,
+				Name:      nameText(cfName),
 				CFM:       name(entry, where, "CFM"),
 				AuthEvent: name(entry, where, "AuthEvent"),
 				Length:    integer(entry, where, "Length"),

@@ -534,7 +534,7 @@ func (w *imageWalker) walkResources(res pdfcpu_types.Object, page, depth int, st
 		fail := func(msg string) {
 			rw.incomplete = true
 			rw.issues = append(rw.issues, w.issue(issueKey{kind: issueXObject, num: num}, page,
-				fmt.Sprintf("/XObject entry /%s (%s) on ", key, refString(ref)), " could not be read: "+msg))
+				fmt.Sprintf("/XObject entry /%s (%s) on ", nameText(key), refString(ref)), " could not be read: "+msg))
 		}
 		guard(func() {
 			if err := w.visitXObject(ref, key, page, depth, stack, seen, &rw, &low); err != nil {
@@ -564,7 +564,7 @@ func (w *imageWalker) visitXObject(ref pdfcpu_types.IndirectRef, key string, pag
 	switch nameOf(subtype) {
 	case "Image":
 		seen[num] = true
-		rw.images = append(rw.images, ImagePageUse{ObjNum: num, Gen: gen, Path: []string{key}})
+		rw.images = append(rw.images, ImagePageUse{ObjNum: num, Gen: gen, Path: []string{nameText(key)}})
 		w.recordImage(ref, sd)
 	case "Form":
 		if depth >= maxFormWalkDepth {
@@ -602,7 +602,7 @@ func (w *imageWalker) visitXObject(ref pdfcpu_types.IndirectRef, key string, pag
 				return nil
 			}
 			seen[u.ObjNum] = true
-			rw.images = append(rw.images, ImagePageUse{ObjNum: u.ObjNum, Gen: u.Gen, Path: append([]string{key}, u.Path...)})
+			rw.images = append(rw.images, ImagePageUse{ObjNum: u.ObjNum, Gen: u.Gen, Path: append([]string{nameText(key)}, u.Path...)})
 		}
 	}
 	return nil
@@ -659,7 +659,7 @@ func (w *imageWalker) walkForm(ref pdfcpu_types.IndirectRef, sd pdfcpu_types.Str
 	childLow := math.MaxInt
 	fail := func(msg string) {
 		rw = resWalk{incomplete: true, issues: []int{w.issue(issueKey{kind: issueXObject, num: num}, page,
-			fmt.Sprintf("/XObject entry /%s (%s) on ", key, refString(ref)), " could not be read: "+msg)}}
+			fmt.Sprintf("/XObject entry /%s (%s) on ", nameText(key), refString(ref)), " could not be read: "+msg)}}
 	}
 	guard(func() {
 		var err error
