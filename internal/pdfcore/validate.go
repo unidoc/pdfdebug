@@ -29,8 +29,8 @@ const (
 	// (all error severity).
 	ProfilePDFA1B = "pdfa-1b"
 	// ProfilePDFUA1Structural is the PDF/UA-1 structural subset: catalog,
-	// balance, uniqueness and nesting rules (warning), ParentTree reachability
-	// and /S rules (error).
+	// balance, uniqueness and nesting rules (warning), ParentTree reachability,
+	// /S, role mapping and OBJR /StructParent link rules (error).
 	ProfilePDFUA1Structural = "pdfua-1-structural"
 	// ProfilePdfcpu runs pdfcpu's own relaxed validator on a separate parse of
 	// the file: pdfcpu-validator (error) holds its fatal problem and
@@ -158,9 +158,10 @@ type rule struct {
 
 // ruleRegistry is the single source of truth for the bounded structural rule
 // set. PDF/A-1b rules are all "error" (they gate the CLI exit code). PDF/UA-1
-// mcid-in-parent-tree and struct-elem-type are "error" and gate, matching the
-// faults veraPDF fails a file on; the catalog rules and the balance,
-// uniqueness and nesting rules are "warning" (they do not gate).
+// mcid-in-parent-tree, struct-elem-type, struct-type-standard and
+// objr-struct-parent are "error" and gate, matching the faults veraPDF fails a
+// file on; the catalog rules and the balance, uniqueness and nesting rules are
+// "warning" (they do not gate).
 //
 // RULE DELTA (veraPDF checks we deliberately do NOT implement - the structural
 // firewall, cross-referenced from tests/compliance-validation/
@@ -210,7 +211,7 @@ var ruleRegistry = []rule{
 		checks:  "trailer has an /ID entry",
 		check:   checkDocumentID,
 	},
-	// --- PDF/UA-1 structural subset (ParentTree and /S error, rest warning) --
+	// --- PDF/UA-1 structural subset (ParentTree, /S, RoleMap, OBJR error, rest warning)
 	{
 		id: "marked", profile: ProfilePDFUA1Structural, severity: "warning",
 		specRef: "ISO 14289-1:2014, 7.1",
@@ -256,8 +257,20 @@ var ruleRegistry = []rule{
 	{
 		id: "struct-elem-type", profile: ProfilePDFUA1Structural, severity: "error",
 		specRef:        "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.2",
-		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element that cannot be read is reported as not checked); role mapping to standard types is not checked",
+		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element that cannot be read is reported as not checked); role mapping is checked by struct-type-standard",
 		checkStructure: checkStructElemType,
+	},
+	{
+		id: "struct-type-standard", profile: ProfilePDFUA1Structural, severity: "error",
+		specRef:        "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.3, 14.8.4",
+		checks:         "every structure element's /S, followed through /RoleMap to the first standard structure type of ISO 32000-1 14.8.4, reaches one; a /RoleMap cycle or a mapping to an empty name is reported, and so is an element whose walk reaches a standard type that /RoleMap maps further; /RoleMap entries no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
+		checkStructure: checkStructTypeStandard,
+	},
+	{
+		id: "objr-struct-parent", profile: ProfilePDFUA1Structural, severity: "error",
+		specRef:        "ISO 14289-1:2014, 7.18.1, 7.18.5; ISO 32000-1:2008, 14.7.4.3, 14.7.4.4",
+		checks:         "every OBJR in the structure tree names an object whose /StructParent is a ParentTree key whose value is the element holding the OBJR; an OBJR with no usable /Obj is reported; annotations and XObjects that no OBJR names are not checked",
+		checkStructure: checkOBJRStructParent,
 	},
 	// --- pdfcpu's own validator on a separate parse (validator error, notices warning)
 	{
@@ -291,9 +304,10 @@ var profileInfos = map[string]profileInfo{
 	ProfilePDFUA1Structural: {
 		standard: "PDF/UA-1",
 		scope: "A structural subset of PDF/UA-1 limited to the rules listed: catalog entries, the /S of each " +
-			"structure element, and marked-content balance, MCID uniqueness, MCID nesting and ParentTree " +
-			"reachability in page content. Content outside marked content, form XObject and annotation content, " +
-			"alternate text, fonts, role mapping and the rest of the structure tree are not examined. This is not " +
+			"structure element and its role mapping to a standard type, the /StructParent link of each object an " +
+			"OBJR names, and marked-content balance, MCID uniqueness, MCID nesting and ParentTree reachability in " +
+			"page content. Content outside marked content, form XObject and annotation content, annotations no " +
+			"OBJR names, alternate text, fonts and the rest of the structure tree are not examined. This is not " +
 			"a PDF/UA-1 conformance check.",
 	},
 	ProfilePdfcpu: {

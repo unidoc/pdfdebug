@@ -17,6 +17,15 @@ func TestValidateUA_ExitCodesOnFixtures(t *testing.T) {
 		{"ua-structural-duplicate-mcid.pdf", 0},
 		{"ua-structural-orphan-mcid.pdf", 1},
 		{"ua-structural-nested-mcid.pdf", 0},
+		{"ua-structural-objr-linked.pdf", 0},
+		{"ua-structural-rolemap-chain.pdf", 0},
+		{"ua-structural-objr-no-struct-parent.pdf", 1},
+		{"ua-structural-objr-missing-key.pdf", 1},
+		{"ua-structural-objr-wrong-element.pdf", 1},
+		{"ua-structural-unmapped-type.pdf", 1},
+		{"ua-structural-rolemap-to-custom.pdf", 1},
+		{"ua-structural-rolemap-cycle.pdf", 1},
+		{"ua-structural-standard-remapped.pdf", 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {

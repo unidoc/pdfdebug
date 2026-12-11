@@ -823,6 +823,10 @@ type StructKid struct {
 	ObjType       string      `json:"objType,omitempty"` // kind "objr": "Annot/Link", "XObject/Form", ...
 	Err           string      `json:"error,omitempty"`
 	index         int         // position in the /K array, counting null entries
+	owner         string      // kind "objr": claiming element's ref; "" for the root, directElement for a direct element
+	objErr        string      // kind "objr": why /Obj is unusable; "" when it names a dictionary or stream
+	objNodeID     string      // kind "objr": tree node ID of /Obj; "" when /Obj is not a reference
+	link          string      // kind "objr": why /Obj's /StructParent does not lead back to owner; "" when it does or objErr is set
 }
 
 // StructElem is one structure element. Text fields are decoded text strings;
@@ -844,6 +848,8 @@ type StructElem struct {
 	Err           string       `json:"error,omitempty"`
 	sErr          string       // why /S is unusable; "" when S is set or /S was not read
 	readErr       string       // the guarded read of the element failed
+	roleErr       string       // why the /RoleMap walk of /S stopped (cycle, empty name); "" otherwise
+	rolePath      []string     // printed names of the /RoleMap walk, S first; nil when S is ""
 }
 
 // StructPage is one numbered page of a StructureReport: its ParentTree array

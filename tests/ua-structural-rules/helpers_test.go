@@ -28,13 +28,14 @@ const uaProfile = "pdfua-1-structural"
 var uaRuleIDs = []string{
 	"marked", "struct-tree-root", "lang",
 	"marked-content-balance", "mcid-unique", "mcid-in-parent-tree", "mcid-not-nested", "struct-elem-type",
+	"struct-type-standard", "objr-struct-parent",
 }
 
 // contentRuleIDs are the structural content rules, each one gating the exit code.
 var contentRuleIDs = []string{"marked-content-balance", "mcid-unique", "mcid-in-parent-tree", "mcid-not-nested"}
 
 // structureRuleIDs are the rules that read the structure report.
-var structureRuleIDs = append(append([]string{}, contentRuleIDs...), "struct-elem-type")
+var structureRuleIDs = append(append([]string{}, contentRuleIDs...), "struct-elem-type", "struct-type-standard", "objr-struct-parent")
 
 // structureRuleSpec is the severity and spec reference of each structure rule.
 var structureRuleSpec = map[string]struct{ severity, specRef string }{
@@ -43,6 +44,8 @@ var structureRuleSpec = map[string]struct{ severity, specRef string }{
 	"mcid-in-parent-tree":    {"error", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.4.4"},
 	"mcid-not-nested":        {"warning", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.4.1"},
 	"struct-elem-type":       {"error", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.2"},
+	"struct-type-standard":   {"error", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.3, 14.8.4"},
+	"objr-struct-parent":     {"error", "ISO 14289-1:2014, 7.18.1, 7.18.5; ISO 32000-1:2008, 14.7.4.3, 14.7.4.4"},
 }
 
 // projectRoot walks up from the test directory to the main module's go.mod.
@@ -245,6 +248,7 @@ type structElem struct {
 // structKid is one /K entry of a dump structure element.
 type structKid struct {
 	Kind    string      `json:"kind"`
+	ObjRef  string      `json:"objRef"`
 	Element *structElem `json:"element"`
 }
 

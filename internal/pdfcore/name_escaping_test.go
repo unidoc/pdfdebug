@@ -494,10 +494,10 @@ func TestNameEscaping_PageResourceNamesOutsideTheFixture(t *testing.T) {
 
 func TestNameEscaping_RoleMapMessages(t *testing.T) {
 	w := &structureWalker{roleMap: map[string]string{"A\xc2": "B\xc2", "B\xc2": "A\xc2", "E\xff": ""}}
-	if _, msg := w.mapRole("A\xc2"); msg != "/RoleMap cycle: A#c2 -> B#c2 -> A#c2" {
+	if _, _, msg := w.mapRole("A\xc2"); msg != "/RoleMap cycle: A#c2 -> B#c2 -> A#c2" {
 		t.Errorf("cycle message = %q", msg)
 	}
-	if _, msg := w.mapRole("E\xff"); msg != "/RoleMap maps /E#ff to an empty name" {
+	if _, _, msg := w.mapRole("E\xff"); msg != "/RoleMap maps /E#ff to an empty name" {
 		t.Errorf("empty-name message = %q", msg)
 	}
 }

@@ -136,6 +136,102 @@ var faultCases = []faultCase{
 		},
 		objRef: emptySElement,
 	},
+	{
+		file: "ua-structural-objr-no-struct-parent.pdf", rule: "objr-struct-parent", exit: 1, severity: "error",
+		message: linkMessage("has no /StructParent"),
+		objRef:  linkAnnotation,
+	},
+	{
+		file: "ua-structural-objr-missing-key.pdf", rule: "objr-struct-parent", exit: 1, severity: "error",
+		message: linkMessage("/StructParent 7 is not a ParentTree key"),
+		objRef:  linkAnnotation,
+	},
+	{
+		file: "ua-structural-objr-wrong-element.pdf", rule: "objr-struct-parent", exit: 1, severity: "error",
+		message: linkMessage("ParentTree key 1 names structure element 11 0 R, not 14 0 R"),
+		objRef:  linkAnnotation,
+	},
+	{
+		file: "ua-structural-unmapped-type.pdf", rule: "struct-type-standard", exit: 1, severity: "error",
+		message: typeMessage("/S /Custom is not a standard structure type and /RoleMap does not map it"),
+		objRef:  customElement,
+	},
+	{
+		file: "ua-structural-rolemap-to-custom.pdf", rule: "struct-type-standard", exit: 1, severity: "error",
+		message: typeMessage("/S /Custom maps to /Other, which is not a standard structure type"),
+		objRef:  customElement,
+	},
+	{
+		file: "ua-structural-rolemap-cycle.pdf", rule: "struct-type-standard", exit: 1, severity: "error",
+		message: typeMessage("/S /Custom: /RoleMap cycle: Custom -> Other -> Custom"),
+		objRef:  customElement,
+	},
+}
+
+// linkAnnotation returns the ref of the Link annotation of the objr fixtures:
+// the one OBJR target in the structure tree.
+func linkAnnotation(t *testing.T, rep structureReport) string {
+	t.Helper()
+	var refs []string
+	eachElement(rep.Elements, func(e *structElem) {
+		for _, k := range e.Kids {
+			if k.Kind == "objr" {
+				refs = append(refs, k.ObjRef)
+			}
+		}
+	})
+	if len(refs) != 1 || refs[0] == "" {
+		t.Fatalf("OBJR targets = %v, want exactly one", refs)
+	}
+	return refs[0]
+}
+
+// linkElement returns the ref of the element holding the one OBJR.
+func linkElement(t *testing.T, rep structureReport) string {
+	t.Helper()
+	var refs []string
+	eachElement(rep.Elements, func(e *structElem) {
+		for _, k := range e.Kids {
+			if k.Kind == "objr" {
+				refs = append(refs, e.Ref)
+			}
+		}
+	})
+	if len(refs) != 1 || refs[0] == "" {
+		t.Fatalf("elements holding an OBJR = %v, want exactly one", refs)
+	}
+	return refs[0]
+}
+
+// linkMessage returns the substrings of an objr-struct-parent finding on the
+// Link annotation with the given clause.
+func linkMessage(clause string) func(t *testing.T, rep structureReport) []string {
+	return func(t *testing.T, rep structureReport) []string {
+		return []string{"Annot/Link " + linkAnnotation(t, rep) + " named by an OBJR of structure element " + linkElement(t, rep), clause}
+	}
+}
+
+// customElement returns the ref of the one element whose /S is Custom.
+func customElement(t *testing.T, rep structureReport) string {
+	t.Helper()
+	var refs []string
+	eachElement(rep.Elements, func(e *structElem) {
+		if e.S == "Custom" {
+			refs = append(refs, e.Ref)
+		}
+	})
+	if len(refs) != 1 || refs[0] == "" {
+		t.Fatalf("elements with /S /Custom = %v, want exactly one indirect element", refs)
+	}
+	return refs[0]
+}
+
+// typeMessage returns the struct-type-standard message on the Custom element
+// ending with clause.
+func typeMessage(clause string) func(t *testing.T, rep structureReport) []string {
+	return func(t *testing.T, rep structureReport) []string {
+		return []string{"structure element " + customElement(t, rep) + " " + clause}
+	}
 }
 
 // emptySElement returns the ref of the one element whose /S is empty.

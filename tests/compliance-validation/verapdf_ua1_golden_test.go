@@ -30,6 +30,15 @@ var uaStructuralFixtures = []string{
 	"ua-structural-orphan-mcid.pdf",
 	"ua-structural-nested-mcid.pdf",
 	"ua-structural-empty-s.pdf",
+	"ua-structural-objr-linked.pdf",
+	"ua-structural-objr-no-struct-parent.pdf",
+	"ua-structural-objr-missing-key.pdf",
+	"ua-structural-objr-wrong-element.pdf",
+	"ua-structural-unmapped-type.pdf",
+	"ua-structural-rolemap-to-custom.pdf",
+	"ua-structural-rolemap-cycle.pdf",
+	"ua-structural-rolemap-chain.pdf",
+	"ua-structural-standard-remapped.pdf",
 }
 
 // veraUAFailedRule is one failed ua1 rule of a reduced report.
