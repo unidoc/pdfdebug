@@ -339,6 +339,10 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 				to := nameOf(v)
 				if _, isName := v.(pdfcpu_types.Name); !isName {
 					w.problem(where, fmt.Sprintf("/RoleMap /%s maps to %s, not a name", nameText(k), objKind(v)))
+					if r.roleMapNotName == nil {
+						r.roleMapNotName = map[string]string{}
+					}
+					r.roleMapNotName[nameText(k)] = objKind(v)
 				} else {
 					w.roleMap[k] = to
 				}
@@ -560,7 +564,7 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, owner string, page int) *
 				}
 			}
 			k.ObjType = strings.Join(parts, "/")
-			k.link = w.objLink(td, owner)
+			k.link, k.linkMissingKey = w.objLink(td, owner)
 		}
 	}
 	errs = appendErr(errs, k.objErr)
@@ -570,35 +574,37 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, owner string, page int) *
 
 // objLink returns "" when the /StructParent of an OBJR's target td is a
 // ParentTree key whose value is a reference to the element owner, else why
-// not, as a clause that follows the target's description.
-func (w *structureWalker) objLink(td pdfcpu_types.Dict, owner string) string {
+// not, as a clause that follows the target's description. missingKey reports
+// that /StructParent is not a key of the ParentTree as read, the one answer
+// an unread part of the tree could change.
+func (w *structureWalker) objLink(td pdfcpu_types.Dict, owner string) (link string, missingKey bool) {
 	o, found := td.Find("StructParent")
 	if !found {
-		return "has no /StructParent"
+		return "has no /StructParent", false
 	}
 	n, ok := w.deref(o).(pdfcpu_types.Integer)
 	if !ok {
-		return fmt.Sprintf("/StructParent is %s, not an integer", objKind(w.deref(o)))
+		return fmt.Sprintf("/StructParent is %s, not an integer", objKind(w.deref(o))), false
 	}
 	key := int(n)
 	if !w.report.HasParentTree {
-		return fmt.Sprintf("/StructParent %d but the document has no ParentTree", key)
+		return fmt.Sprintf("/StructParent %d but the document has no ParentTree", key), false
 	}
 	v, ok := w.parentTree[key]
 	if !ok {
-		return fmt.Sprintf("/StructParent %d is not a ParentTree key", key)
+		return fmt.Sprintf("/StructParent %d is not a ParentTree key", key), true
 	}
 	if _, isArr := w.deref(v).(pdfcpu_types.Array); isArr {
-		return fmt.Sprintf("/StructParent %d: ParentTree key %d holds an array, not a structure element", key, key)
+		return fmt.Sprintf("/StructParent %d: ParentTree key %d holds an array, not a structure element", key, key), false
 	}
 	ref, _, msg := w.elementRefOf(v)
 	switch {
 	case msg != "":
-		return fmt.Sprintf("/StructParent %d: ParentTree key %d: %s", key, key, msg)
+		return fmt.Sprintf("/StructParent %d: ParentTree key %d: %s", key, key, msg), false
 	case ref != owner:
-		return fmt.Sprintf("/StructParent %d: ParentTree key %d names structure element %s, not %s", key, key, ref, owner)
+		return fmt.Sprintf("/StructParent %d: ParentTree key %d names %s, not %s", key, key, ref, owner), false
 	}
-	return ""
+	return "", false
 }
 
 // elementKid walks one structure element at depth (1 = a kid of the root).

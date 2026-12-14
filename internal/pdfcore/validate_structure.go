@@ -332,8 +332,9 @@ func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, err
 // through /RoleMap, does not end at a standard structure type of ISO 32000-1
 // 14.8.4, as ISO 14289-1 7.1 requires: a walk stopped by a /RoleMap cycle or a
 // mapping to the empty name, a walk whose first standard type /RoleMap maps
-// further, and a walk that reaches no standard type. At most one finding per element, in
-// that order. An element whose read failed before its role walk is reported
+// further, and a walk that reaches no standard type (naming a /RoleMap entry
+// whose value is not a name when the walk ends there). At most one finding
+// per element, in that order. An element whose read failed before its role walk is reported
 // as not checked. Elements without a usable /S are struct-elem-type's. A
 // structure tree root that is not a dictionary or could not be read leaves
 // the rule not evaluated.
@@ -365,6 +366,9 @@ func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit,
 			msg = fmt.Sprintf("%s reaches the standard structure type /%s, which /RoleMap remaps to /%s", at, path[std], asciiText(path[std+1]))
 		case std >= 0:
 			return
+		case rep.roleMapNotName[path[len(path)-1]] != "":
+			last := path[len(path)-1]
+			msg = fmt.Sprintf("%s is not a standard structure type and /RoleMap maps /%s to %s, not a name", at, asciiText(last), rep.roleMapNotName[last])
 		case e.MappedS == "":
 			msg = at + " is not a standard structure type and /RoleMap does not map it"
 		default:
@@ -382,8 +386,10 @@ func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit,
 // a direct element are reported too. A finding is on the OBJR's object when
 // /Obj names one, else on the holding element, or document-level when that
 // element is direct or the root. A structure tree root that is not a
-// dictionary or could not be read leaves the rule not evaluated, and so does
-// a ParentTree read only in part when the tree holds an OBJR.
+// dictionary or could not be read leaves the rule not evaluated. When the
+// ParentTree was read only in part, an OBJR whose /StructParent is not a key
+// of the tree as read is reported as not checked next to the other findings,
+// and the rule is not evaluated when there are no other findings.
 func checkOBJRStructParent(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := rootUnreadable(rep); err != nil {
 		return nil, err
@@ -399,10 +405,7 @@ func checkOBJRStructParent(_ *DocumentState, rep *StructureReport) ([]ruleHit, e
 			objrs = append(objrs, heldOBJR{k, parent, holder})
 		}
 	})
-	if len(objrs) > 0 && rep.parentTreeIncomplete != "" {
-		return nil, fmt.Errorf("the ParentTree could not be read in full, so its entries are unknown: %s", asciiText(rep.parentTreeIncomplete))
-	}
-	var hits []ruleHit
+	var hits, unchecked []ruleHit
 	for _, o := range objrs {
 		k := o.k
 		at := fmt.Sprintf("/K index %d of %s", k.index, o.holder)
@@ -418,10 +421,15 @@ func checkOBJRStructParent(_ *DocumentState, rep *StructureReport) ([]ruleHit, e
 			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("OBJR %s at %s is not held by a structure element", k.ObjRef, at)))
 		case k.owner == directElement:
 			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("OBJR %s at %s is held by a direct structure element, which no ParentTree entry can reference", k.ObjRef, at)))
+		case k.linkMissingKey && rep.parentTreeIncomplete != "":
+			unchecked = append(unchecked, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("OBJR %s at %s: its /StructParent link was not checked because the ParentTree could not be read in full (%s)", k.ObjRef, at, asciiText(rep.parentTreeIncomplete))))
 		case k.link != "":
 			typ := cmp.Or(k.ObjType, "object")
-			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("%s %s named by an OBJR of structure element %s %s", asciiText(typ), k.ObjRef, k.owner, asciiText(k.link))))
+			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("%s %s, named by an OBJR of structure element %s, %s", asciiText(typ), k.ObjRef, k.owner, asciiText(k.link))))
 		}
 	}
-	return hits, nil
+	if len(unchecked) > 0 && len(hits) == 0 {
+		return nil, fmt.Errorf("the ParentTree could not be read in full, so its entries are unknown: %s", asciiText(rep.parentTreeIncomplete))
+	}
+	return append(hits, unchecked...), nil
 }

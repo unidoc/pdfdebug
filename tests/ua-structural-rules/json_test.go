@@ -148,7 +148,7 @@ var faultCases = []faultCase{
 	},
 	{
 		file: "ua-structural-objr-wrong-element.pdf", rule: "objr-struct-parent", exit: 1, severity: "error",
-		message: linkMessage("ParentTree key 1 names structure element 11 0 R, not 14 0 R"),
+		message: linkMessage("ParentTree key 1 names 11 0 R, not 14 0 R"),
 		objRef:  linkAnnotation,
 	},
 	{
@@ -207,7 +207,7 @@ func linkElement(t *testing.T, rep structureReport) string {
 // Link annotation with the given clause.
 func linkMessage(clause string) func(t *testing.T, rep structureReport) []string {
 	return func(t *testing.T, rep structureReport) []string {
-		return []string{"Annot/Link " + linkAnnotation(t, rep) + " named by an OBJR of structure element " + linkElement(t, rep), clause}
+		return []string{"Annot/Link " + linkAnnotation(t, rep) + ", named by an OBJR of structure element " + linkElement(t, rep) + ",", clause}
 	}
 }
 

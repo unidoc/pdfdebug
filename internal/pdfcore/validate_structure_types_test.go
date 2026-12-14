@@ -83,7 +83,7 @@ func TestProfileRules_StructElemTypePhraseHandsRoleMappingToStructTypeStandard(t
 	t.Fatal("struct-elem-type missing from the pdfua-1-structural rules")
 }
 
-func TestProfileRules_NewStructureRulesNameTheirCoverageBound(t *testing.T) {
+func TestProfileRules_TypeAndOBJRRulesNameTheirCoverageBound(t *testing.T) {
 	phrases := map[string]string{}
 	for _, r := range ProfileRules(ProfilePDFUA1Structural) {
 		phrases[r.RuleID] = strings.ToLower(r.Checks)
@@ -231,10 +231,17 @@ func TestValidateUA_RoleMapEntriesNoElementReachesAreNotChecked(t *testing.T) {
 	uaTypeFindings(t, uaRoleMapPDF("/A /Other", "P", "P"), 0)
 }
 
-func TestValidateUA_RoleMapValueNotANameLeavesTheKeyUnmapped(t *testing.T) {
+func TestValidateUA_RoleMapValueNotANameIsNamedInTheFinding(t *testing.T) {
 	ps := uaTypeFindings(t, uaRoleMapPDF("/Custom (P)", "P", "Custom"), 1)
 	if len(ps) == 1 {
-		uaRequireElementFinding(t, ps[0], "12 0 R", "structure element 12 0 R /S /Custom is not a standard structure type and /RoleMap does not map it")
+		uaRequireElementFinding(t, ps[0], "12 0 R", "structure element 12 0 R /S /Custom is not a standard structure type and /RoleMap maps /Custom to a string, not a name")
+	}
+}
+
+func TestValidateUA_ChainEndingAtANonNameRoleMapValueNamesThatEntry(t *testing.T) {
+	ps := uaTypeFindings(t, uaRoleMapPDF("/Custom /Other /Other 7", "P", "Custom"), 1)
+	if len(ps) == 1 {
+		uaRequireElementFinding(t, ps[0], "12 0 R", "structure element 12 0 R /S /Custom is not a standard structure type and /RoleMap maps /Other to an integer, not a name")
 	}
 }
 

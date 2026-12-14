@@ -41,7 +41,7 @@ func uaLinkPDF(over map[int]string) []byte {
 // uaLinkFinding is the start of every finding about the annotation 13 0 R
 // named by the OBJR of element owner.
 func uaLinkFinding(owner string) string {
-	return "Annot/Link 13 0 R named by an OBJR of structure element " + owner
+	return "Annot/Link 13 0 R, named by an OBJR of structure element " + owner + ","
 }
 
 // uaOBJRFindings runs the profile on pdf, checks that objr-struct-parent is
@@ -142,7 +142,7 @@ func TestValidateUA_OBJRLinkFaultsAreOneFindingOnTheAnnotation(t *testing.T) {
 				10: "<< /Type /StructElem /S /Document /P 5 0 R /K [11 0 R 14 0 R] >>",
 				11: "<< /Type /StructElem /S /P /P 10 0 R >>",
 			},
-			[]string{uaLinkFinding("14 0 R"), "ParentTree key 1 names structure element 11 0 R, not 14 0 R"},
+			[]string{uaLinkFinding("14 0 R"), "ParentTree key 1 names 11 0 R, not 14 0 R"},
 		},
 		{
 			"slot names another element of the same type",
@@ -151,7 +151,7 @@ func TestValidateUA_OBJRLinkFaultsAreOneFindingOnTheAnnotation(t *testing.T) {
 				10: "<< /Type /StructElem /S /Document /P 5 0 R /K [14 0 R 15 0 R] >>",
 				15: "<< /Type /StructElem /S /Link /P 10 0 R /Alt (other link) >>",
 			},
-			[]string{uaLinkFinding("14 0 R"), "ParentTree key 1 names structure element 15 0 R, not 14 0 R"},
+			[]string{uaLinkFinding("14 0 R"), "ParentTree key 1 names 15 0 R, not 14 0 R"},
 		},
 	}
 	for _, tc := range cases {
@@ -258,7 +258,7 @@ func TestValidateUA_TwoOBJRsNamingOneAnnotationReportTheUnlinkedOne(t *testing.T
 		15: "<< /Type /StructElem /S /Link /P 10 0 R /Pg 3 0 R /Alt (again) /K << /Type /OBJR /Obj 13 0 R >> >>",
 	}), 1)
 	if len(ps) == 1 {
-		uaRequireOnAnnotation(t, ps[0], uaLinkFinding("15 0 R"), "ParentTree key 1 names structure element 14 0 R, not 15 0 R")
+		uaRequireOnAnnotation(t, ps[0], uaLinkFinding("15 0 R"), "ParentTree key 1 names 14 0 R, not 15 0 R")
 	}
 }
 
@@ -277,10 +277,11 @@ func TestValidateUA_OBJRNamingLinkedFormXObjectIsNotAFinding(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // uaIncompleteParentTree is a ParentTree whose second kid dangles, so the
-// tree is read only in part; its first kid maps key 1 to 14 0 R.
+// tree is read only in part; its first kid maps only key 0, so the
+// annotation's key 1 may be in the part that was not read.
 var uaIncompleteParentTree = map[int]string{
 	6: "<< /Kids [7 0 R 99 0 R] >>",
-	7: "<< /Limits [1 1] /Nums [1 14 0 R] >>",
+	7: "<< /Limits [0 0] /Nums [0 []] >>",
 }
 
 func TestValidateUA_ParentTreeNotReadInFullLeavesOBJRRuleNotEvaluated(t *testing.T) {
@@ -295,6 +296,25 @@ func TestValidateUA_ParentTreeNotReadInFullLeavesOBJRRuleNotEvaluated(t *testing
 	}
 	if r := uaRuleOf(t, res, "struct-type-standard"); !r.Evaluated || r.Findings != 0 {
 		t.Errorf("struct-type-standard = %+v, want evaluated with 0 findings", r)
+	}
+}
+
+func TestValidateUA_ParentTreeNotReadInFullStillJudgesAKeyItRead(t *testing.T) {
+	res, _ := uaRun(t, uaLinkPDF(map[int]string{
+		6:  "<< /Kids [7 0 R 99 0 R] >>",
+		7:  "<< /Limits [1 1] /Nums [1 11 0 R] >>",
+		10: "<< /Type /StructElem /S /Document /P 5 0 R /K [11 0 R 14 0 R] >>",
+		11: "<< /Type /StructElem /S /P /P 10 0 R >>",
+	}))
+	if r := uaRuleOf(t, res, "objr-struct-parent"); !r.Evaluated || r.Findings != 1 {
+		t.Fatalf("objr-struct-parent = %+v, want evaluated with 1 finding", r)
+	}
+	ps := uaFindings(res, "objr-struct-parent")
+	if len(ps) == 1 {
+		if ps[0].Severity != "error" {
+			t.Errorf("finding %q severity %q, want error", ps[0].Message, ps[0].Severity)
+		}
+		uaRequireOnAnnotation(t, ps[0], uaLinkFinding("14 0 R"), "ParentTree key 1 names 11 0 R, not 14 0 R")
 	}
 }
 
@@ -313,7 +333,7 @@ func TestValidateUA_ParentTreeNotReadInFullWithoutOBJRIsEvaluated(t *testing.T) 
 	}
 }
 
-func TestValidateUA_StructTreeRootNotADictionaryLeavesBothNewRulesNotEvaluated(t *testing.T) {
+func TestValidateUA_StructTreeRootNotADictionaryLeavesTypeAndOBJRRulesNotEvaluated(t *testing.T) {
 	res, _ := uaRun(t, uaTreePDF("[1 2 3]"))
 	for _, id := range []string{"struct-type-standard", "objr-struct-parent"} {
 		r := uaRuleOf(t, res, id)
@@ -350,7 +370,7 @@ func TestValidateUA_CleanVariantFixturesHaveNoFinding(t *testing.T) {
 	}
 }
 
-func TestValidateUA_ExistingFixturesGetNoFindingFromTheNewRules(t *testing.T) {
+func TestValidateUA_OtherFixturesGetNoRoleMapOrOBJRFinding(t *testing.T) {
 	for _, name := range []string{
 		"structure.pdf", "tagged.pdf", "untagged.pdf", "structure-broken.pdf",
 		"ua-structural-clean.pdf", "ua-structural-unbalanced.pdf", "ua-structural-duplicate-mcid.pdf",
@@ -367,7 +387,7 @@ func TestValidateUA_ExistingFixturesGetNoFindingFromTheNewRules(t *testing.T) {
 	}
 }
 
-func TestValidateUA_NewFaultFixturesTripOneRule(t *testing.T) {
+func TestValidateUA_RoleMapAndOBJRFaultFixturesTripOneRule(t *testing.T) {
 	cases := []struct {
 		name, rule string
 		refs       []string
@@ -378,7 +398,7 @@ func TestValidateUA_NewFaultFixturesTripOneRule(t *testing.T) {
 		{"ua-structural-objr-missing-key.pdf", "objr-struct-parent", []string{"13 0 R"},
 			[]string{uaLinkFinding("14 0 R") + " /StructParent 7 is not a ParentTree key"}},
 		{"ua-structural-objr-wrong-element.pdf", "objr-struct-parent", []string{"13 0 R"},
-			[]string{uaLinkFinding("14 0 R"), "ParentTree key 1 names structure element 11 0 R, not 14 0 R"}},
+			[]string{uaLinkFinding("14 0 R"), "ParentTree key 1 names 11 0 R, not 14 0 R"}},
 		{"ua-structural-unmapped-type.pdf", "struct-type-standard", []string{"12 0 R"},
 			[]string{"structure element 12 0 R /S /Custom is not a standard structure type and /RoleMap does not map it"}},
 		{"ua-structural-rolemap-to-custom.pdf", "struct-type-standard", []string{"12 0 R"},

@@ -33,7 +33,7 @@ func TestValidateUAJSON_CleanVariantFixturesHaveNoFinding(t *testing.T) {
 	}
 }
 
-func TestValidateUAJSON_ExistingFixturesGetNoFindingFromTheNewRules(t *testing.T) {
+func TestValidateUAJSON_OtherFixturesGetNoRoleMapOrOBJRFinding(t *testing.T) {
 	for _, file := range []string{
 		"structure.pdf", "tagged.pdf", "untagged.pdf", "structure-broken.pdf",
 		"ua-structural-clean.pdf", "ua-structural-unbalanced.pdf", "ua-structural-duplicate-mcid.pdf",
@@ -96,9 +96,9 @@ func TestValidateUAJSON_RemappedStandardTypeIsOneFindingPerElement(t *testing.T)
 	}
 }
 
-// incompleteParentTreePDF is a tagged document with a linked Link annotation
-// whose ParentTree has a second /Kids entry that does not resolve, so the
-// tree is read only in part.
+// incompleteParentTreePDF is a tagged document whose ParentTree has a second
+// /Kids entry that does not resolve, so the tree is read only in part, and
+// whose Link annotation has a /StructParent key the part that was read lacks.
 func incompleteParentTreePDF() []byte {
 	return pdfDoc([]string{
 		// 1 catalog
@@ -112,9 +112,9 @@ func incompleteParentTreePDF() []byte {
 		// 5 parent tree leaf
 		"<< /Limits [1 1] /Nums [1 8 0 R] >>",
 		// 6 structure tree root
-		"<< /Type /StructTreeRoot /K [9 0 R] /ParentTree 4 0 R /ParentTreeNextKey 2 >>",
+		"<< /Type /StructTreeRoot /K [9 0 R] /ParentTree 4 0 R /ParentTreeNextKey 3 >>",
 		// 7 link annotation
-		"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Contents (link) /P 3 0 R /StructParent 1 >>",
+		"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Contents (link) /P 3 0 R /StructParent 2 >>",
 		// 8 Link element
 		"<< /Type /StructElem /S /Link /P 9 0 R /Pg 3 0 R /Alt (link) /K << /Type /OBJR /Obj 7 0 R >> >>",
 		// 9 Document

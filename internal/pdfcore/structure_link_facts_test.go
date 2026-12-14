@@ -55,7 +55,7 @@ func TestStructureWalk_OBJRLinkFacts(t *testing.T) {
 			6:  "<< /Nums [1 11 0 R] >>",
 			10: "<< /Type /StructElem /S /Document /P 5 0 R /K [11 0 R 14 0 R] >>",
 			11: "<< /Type /StructElem /S /P /P 10 0 R >>",
-		}, "ParentTree key 1 names structure element 11 0 R, not 14 0 R"},
+		}, "ParentTree key 1 names 11 0 R, not 14 0 R"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,7 +136,7 @@ func TestCheckStructTypeStandard_RootReadFailedPartWayIsNotEvaluated(t *testing.
 }
 
 func TestCheckOBJRStructParent_NotEvaluatedPaths(t *testing.T) {
-	objr := &StructKid{Kind: "objr", ObjRef: "13 0 R", owner: "6 0 R", objNodeID: "obj:0:13", link: "/StructParent 7 is not a ParentTree key"}
+	objr := &StructKid{Kind: "objr", ObjRef: "13 0 R", owner: "6 0 R", objNodeID: "obj:0:13", link: "/StructParent 7 is not a ParentTree key", linkMissingKey: true}
 	withOBJR := func() []*StructKid {
 		return []*StructKid{{Kind: "element", Element: &StructElem{Ref: "6 0 R", S: "Link", Kids: []*StructKid{objr}}}}
 	}
@@ -160,6 +160,34 @@ func TestCheckOBJRStructParent_NotEvaluatedPaths(t *testing.T) {
 	hits, err = checkOBJRStructParent(nil, &StructureReport{Elements: withOBJR()})
 	if err != nil || len(hits) != 1 || hits[0].objNodeID != "obj:0:13" {
 		t.Errorf("readable tree: hits %+v err %v, want one finding on obj:0:13", hits, err)
+	}
+}
+
+func TestCheckOBJRStructParent_PartlyReadParentTreeKeepsFindingsThatNeedNoLookup(t *testing.T) {
+	looked := &StructKid{Kind: "objr", ObjRef: "13 0 R", owner: "6 0 R", objNodeID: "obj:0:13", index: 0, link: "/StructParent 7 is not a ParentTree key", linkMissingKey: true}
+	noObj := &StructKid{Kind: "objr", owner: "6 0 R", index: 1, objErr: "OBJR has no /Obj"}
+	noKey := &StructKid{Kind: "objr", ObjRef: "15 0 R", owner: "6 0 R", objNodeID: "obj:0:15", index: 2, ObjType: "Annot/Link", link: "has no /StructParent"}
+	rep := &StructureReport{
+		parentTreeIncomplete: "node could not be read: boom",
+		Elements: []*StructKid{{Kind: "element", Element: &StructElem{Ref: "6 0 R", NodeID: "obj:0:6", S: "Link",
+			Kids: []*StructKid{looked, noObj, noKey}}}},
+	}
+	hits, err := checkOBJRStructParent(nil, rep)
+	if err != nil {
+		t.Fatalf("err %v, want evaluated", err)
+	}
+	want := []ruleHit{
+		{message: "OBJR at /K index 1 of 6 0 R has no usable /Obj (OBJR has no /Obj)", objRef: "6 0 R", objNodeID: "obj:0:6"},
+		{message: "Annot/Link 15 0 R, named by an OBJR of structure element 6 0 R, has no /StructParent", objRef: "15 0 R", objNodeID: "obj:0:15"},
+		{message: "OBJR 13 0 R at /K index 0 of 6 0 R: its /StructParent link was not checked because the ParentTree could not be read in full (node could not be read: boom)", objRef: "13 0 R", objNodeID: "obj:0:13"},
+	}
+	if len(hits) != len(want) {
+		t.Fatalf("hits %+v, want %d", hits, len(want))
+	}
+	for i := range want {
+		if hits[i] != want[i] {
+			t.Errorf("hit %d = %+v, want %+v", i, hits[i], want[i])
+		}
 	}
 }
 

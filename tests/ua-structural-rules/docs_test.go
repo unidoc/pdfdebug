@@ -65,7 +65,7 @@ func TestDocsNameRoleMapAndOBJRRulesAsErrors(t *testing.T) {
 
 // validate-and-diff.md lists role mapping and OBJR links as checked, and keeps
 // annotations no OBJR names in the not-read list.
-func TestValidateDocMovesRoleMappingOutOfTheNotReadList(t *testing.T) {
+func TestValidateDocListsRoleMappingAsChecked(t *testing.T) {
 	doc := docText(t, "docs/cli/validate-and-diff.md")
 	mustMention(t, "docs/cli/validate-and-diff.md", doc,
 		"its role mapping to a standard structure type",
