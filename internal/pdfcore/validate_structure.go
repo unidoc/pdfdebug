@@ -348,11 +348,11 @@ func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit,
 			return
 		}
 		e := k.Element
-		if e.readErr != "" && len(e.rolePath) == 0 {
+		if e.readErr != "" && len(e.roleNames) == 0 {
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its role mapping was not checked", elementName(k, holder), asciiText(e.readErr))))
 			return
 		}
-		path := e.rolePath
+		path := e.roleNames
 		if len(path) == 0 {
 			path = []string{e.S}
 		}

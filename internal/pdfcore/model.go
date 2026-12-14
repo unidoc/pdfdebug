@@ -854,7 +854,7 @@ type StructElem struct {
 	sErr          string       // why /S is unusable; "" when S is set or /S was not read
 	readErr       string       // the guarded read of the element failed
 	roleErr       string       // why the /RoleMap walk of /S stopped (cycle, empty name); "" otherwise
-	rolePath      []string     // printed names of the /RoleMap walk, S first; nil when S is ""
+	roleNames     []string     // printed names of the /RoleMap walk that struct-type-standard reads (see keyRoleNames); nil when S is ""
 }
 
 // StructPage is one numbered page of a StructureReport: its ParentTree array

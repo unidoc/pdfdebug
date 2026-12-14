@@ -3,6 +3,7 @@ package pdfcore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -66,7 +67,7 @@ type structureWalker struct {
 	pageNums map[int]int
 	roleMap  map[string]string
 	// roleWalks holds the mapRole result per raw /S, so elements with the
-	// same /S walk /RoleMap once and share one rolePath.
+	// same /S walk /RoleMap once and share one roleNames.
 	roleWalks map[string]roleWalk
 	// visited holds the object numbers of every element and indirect /K
 	// array already walked.
@@ -659,11 +660,13 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	if rawS != "" {
 		rw, ok := w.roleWalks[rawS]
 		if !ok {
-			rw.mapped, rw.path, rw.msg = w.mapRole(rawS)
+			var path []string
+			rw.mapped, path, rw.msg = w.mapRole(rawS)
+			rw.path = keyRoleNames(path)
 			w.roleWalks[rawS] = rw
 		}
 		e.MappedS = nameText(rw.mapped)
-		e.rolePath = rw.path
+		e.roleNames = rw.path
 		e.roleErr = rw.msg
 		errs = appendErr(errs, rw.msg)
 	}
@@ -700,6 +703,33 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	e.Err = strings.Join(errs, "; ")
 
 	e.Kids = w.walkK(d["K"], id, e.Page, depth)
+}
+
+// keyRoleNames keeps the names of a /RoleMap walk that struct-type-standard
+// reads: the first, the first standard structure type and the name after it,
+// and the last, in walk order. Keeping only these holds memory to a few names
+// per distinct /S however long the chain is.
+func keyRoleNames(path []string) []string {
+	if len(path) == 0 {
+		return nil
+	}
+	keep := []int{0}
+	if std := slices.IndexFunc(path, func(n string) bool { return standardStructTypes[n] }); std > 0 {
+		keep = append(keep, std)
+		if std+1 < len(path) {
+			keep = append(keep, std+1)
+		}
+	} else if std == 0 && len(path) > 1 {
+		keep = append(keep, 1)
+	}
+	if last := len(path) - 1; keep[len(keep)-1] != last {
+		keep = append(keep, last)
+	}
+	names := make([]string, len(keep))
+	for i, k := range keep {
+		names[i] = path[k]
+	}
+	return names
 }
 
 // mapRole follows the raw name s through /RoleMap until a name with no

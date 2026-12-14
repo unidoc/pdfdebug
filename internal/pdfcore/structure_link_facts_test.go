@@ -2,6 +2,7 @@ package pdfcore
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -103,16 +104,18 @@ func TestStructureWalk_ElementRolePath(t *testing.T) {
 		err     string
 	}{
 		{"", []string{"Custom"}, ""},
-		{"/Custom /Other /Other /P", []string{"Custom", "Other", "P"}, ""},
-		{"/Custom /Other /Other /Custom", []string{"Custom", "Other", "Custom"}, "/RoleMap cycle: Custom -> Other -> Custom"},
+		{"/Custom /Other /Other /P", []string{"Custom", "P"}, ""},
+		{"/Custom /A /A /B /B /P /P /Span", []string{"Custom", "P", "Span"}, ""},
+		{"/Custom /Span /Span /P", []string{"Custom", "Span", "P"}, ""},
+		{"/Custom /Other /Other /Custom", []string{"Custom", "Custom"}, "/RoleMap cycle: Custom -> Other -> Custom"},
 		{"/Custom /", nil, "/RoleMap maps /Custom to an empty name"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.roleMap, func(t *testing.T) {
 			ins, _ := openUnvalidated(t, uaRoleMapPDF(tc.roleMap, "Custom"))
 			e := uaElement(t, getStructure(t, ins, "raw"), "11 0 R")
-			if tc.path != nil && !slices.Equal(e.rolePath, tc.path) {
-				t.Errorf("rolePath = %q, want %q", e.rolePath, tc.path)
+			if tc.path != nil && !slices.Equal(e.roleNames, tc.path) {
+				t.Errorf("roleNames = %q, want %q", e.roleNames, tc.path)
 			}
 			if e.roleErr != tc.err {
 				t.Errorf("roleErr = %q, want %q", e.roleErr, tc.err)
@@ -127,7 +130,7 @@ func TestStructureWalk_ElementRolePath(t *testing.T) {
 func TestCheckStructTypeStandard_RootReadFailedPartWayIsNotEvaluated(t *testing.T) {
 	rep := &StructureReport{
 		rootReadFailed: "the structure tree root could not be read: pdf parsing panic: boom",
-		Elements:       []*StructKid{{Kind: "element", Element: &StructElem{Ref: "6 0 R", S: "Custom", rolePath: []string{"Custom"}}}},
+		Elements:       []*StructKid{{Kind: "element", Element: &StructElem{Ref: "6 0 R", S: "Custom", roleNames: []string{"Custom"}}}},
 	}
 	hits, err := checkStructTypeStandard(nil, rep)
 	if err == nil || len(hits) != 0 || !strings.Contains(err.Error(), "boom") {
@@ -194,7 +197,7 @@ func TestCheckOBJRStructParent_PartlyReadParentTreeKeepsFindingsThatNeedNoLookup
 func TestCheckStructTypeStandard_ElementReadFailedBeforeRoleWalkIsNotChecked(t *testing.T) {
 	rep := &StructureReport{Elements: []*StructKid{
 		{Kind: "element", Element: &StructElem{Ref: "6 0 R", NodeID: "obj:0:6", S: "Custom", readErr: "pdf parsing panic: boom"}},
-		{Kind: "element", Element: &StructElem{Ref: "7 0 R", NodeID: "obj:0:7", S: "P", rolePath: []string{"P"}, readErr: "pdf parsing panic: later"}},
+		{Kind: "element", Element: &StructElem{Ref: "7 0 R", NodeID: "obj:0:7", S: "P", roleNames: []string{"P"}, readErr: "pdf parsing panic: later"}},
 	}}
 	hits, err := checkStructTypeStandard(nil, rep)
 	if err != nil || len(hits) != 1 {
@@ -224,16 +227,52 @@ func TestStructureWalk_ElementsWithTheSameSShareOneRoleWalk(t *testing.T) {
 	ins, _ := openUnvalidated(t, uaRoleMapPDF("/Custom /Other /Other /P", "Custom", "Custom", "Other"))
 	rep := getStructure(t, ins, "raw")
 	a, b, c := uaElement(t, rep, "11 0 R"), uaElement(t, rep, "12 0 R"), uaElement(t, rep, "13 0 R")
-	want := []string{"Custom", "Other", "P"}
-	if !slices.Equal(a.rolePath, want) || !slices.Equal(b.rolePath, want) {
-		t.Fatalf("rolePath = %q and %q, want %q for both", a.rolePath, b.rolePath, want)
+	want := []string{"Custom", "P"}
+	if !slices.Equal(a.roleNames, want) || !slices.Equal(b.roleNames, want) {
+		t.Fatalf("roleNames = %q and %q, want %q for both", a.roleNames, b.roleNames, want)
 	}
-	if &a.rolePath[0] != &b.rolePath[0] {
-		t.Error("two elements with /S /Custom hold separate rolePath arrays, want one shared walk")
+	if &a.roleNames[0] != &b.roleNames[0] {
+		t.Error("two elements with /S /Custom hold separate roleNames arrays, want one shared walk")
 	}
-	if !slices.Equal(c.rolePath, []string{"Other", "P"}) || c.MappedS != "P" || a.MappedS != "P" {
-		t.Errorf("/S /Other rolePath %q MappedS %q, /S /Custom MappedS %q; want [Other P], P, P", c.rolePath, c.MappedS, a.MappedS)
+	if !slices.Equal(c.roleNames, []string{"Other", "P"}) || c.MappedS != "P" || a.MappedS != "P" {
+		t.Errorf("/S /Other roleNames %q MappedS %q, /S /Custom MappedS %q; want [Other P], P, P", c.roleNames, c.MappedS, a.MappedS)
 	}
+}
+
+func TestStructureWalk_LongRoleMapChainWithOneElementPerNameStaysLinear(t *testing.T) {
+	const chain = 3000
+	var rm strings.Builder
+	types := make([]string, chain)
+	for i := 0; i < chain; i++ {
+		fmt.Fprintf(&rm, "/C%d /C%d ", i, i+1)
+		types[i] = fmt.Sprintf("C%d", i)
+	}
+	fmt.Fprintf(&rm, "/C%d /P", chain)
+	ins, _ := openUnvalidated(t, uaRoleMapPDF(rm.String(), types...))
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	rep := getStructure(t, ins, "raw")
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	names, elements := 0, 0
+	eachStructKid(rep.Elements, nil, "", func(k *StructKid, _ *StructElem, _ string) {
+		if e := k.Element; k.Kind == "element" && e != nil && strings.HasPrefix(e.S, "C") {
+			elements++
+			names += len(e.roleNames)
+			if len(e.roleNames) == 0 || e.roleNames[0] != e.S || e.roleNames[len(e.roleNames)-1] != "P" {
+				t.Errorf("/S /%s roleNames do not run from /%s to /P", e.S, e.S)
+			}
+		}
+	})
+	if elements != chain || names != 2*chain {
+		t.Errorf("%d elements hold %d role names in all, want %d elements with %d", elements, names, chain, 2*chain)
+	}
+	// Whole role walks kept per element would retain about 88 MB here.
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 40<<20 {
+		t.Errorf("structure report retains %d MB, want under 40 MB", grew>>20)
+	}
+	runtime.KeepAlive(rep)
 }
 
 func TestStructureWalk_LongRoleMapChainSharedByManyElementsStaysLinear(t *testing.T) {
@@ -252,13 +291,13 @@ func TestStructureWalk_LongRoleMapChainSharedByManyElementsStaysLinear(t *testin
 	seen := map[*string]bool{}
 	eachStructKid(rep.Elements, nil, "", func(k *StructKid, _ *StructElem, _ string) {
 		if k.Kind == "element" && k.Element != nil && k.Element.S == "C0" {
-			if len(k.Element.rolePath) != chain+2 {
-				t.Fatalf("rolePath has %d names, want %d", len(k.Element.rolePath), chain+2)
+			if !slices.Equal(k.Element.roleNames, []string{"C0", "P"}) {
+				t.Fatalf("roleNames = %q, want [C0 P]", k.Element.roleNames)
 			}
-			seen[&k.Element.rolePath[0]] = true
+			seen[&k.Element.roleNames[0]] = true
 		}
 	})
 	if len(seen) != 1 {
-		t.Errorf("%d elements with /S /C0 hold %d rolePath arrays, want 1", elements, len(seen))
+		t.Errorf("%d elements with /S /C0 hold %d roleNames arrays, want 1", elements, len(seen))
 	}
 }
