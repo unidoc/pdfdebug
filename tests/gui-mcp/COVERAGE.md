@@ -55,8 +55,9 @@ Two things hold across rows. A synthetic click on a `<select>` opens WebKit's na
 | Embedded files list, detail, text preview, Reveal in tree | click `embedded-row-<ref>`, `embedded-reveal-in-tree` | works | - | - |
 | Embedded file save | click `embedded-save` | cannot be automated | - | native UI: save dialog |
 | Metadata (Info, XMP) | `detail-tab-metadata` | works | - | - |
-| Validate: profile select | js: set the `<select>` value with the native setter and dispatch `change` | works with a workaround | - | native UI: a click opens WebKit's native popup, which MCP cannot close |
-| Validate: Run checks, summary, Rules checked toggle | click `validate-run`, `validate-rules-toggle` | works | - | - |
+| Validate: profile select | js: set the `<select>` value with the native setter and dispatch `change` | works with a workaround | `TestValidateUAFindingSelectsTheAnnotation` | native UI: a click opens WebKit's native popup, which MCP cannot close |
+| Validate: Run checks, summary, Rules checked toggle | click `validate-run`, `validate-rules-toggle` | works | `TestValidateUAFindingSelectsTheAnnotation` (Run checks) | - |
+| Validate: click a finding, its object selected in the tree | `pdfua-1-structural` on `ua-structural-objr-wrong-element.pdf`, click the `objr-struct-parent` problem under `validate-group-error` | works (annotation 13 0 R selected; the row shows the spec reference) | `TestValidateUAFindingSelectsTheAnnotation` | - |
 | Signatures: card, certificate chain toggle | click `detail-tab-signatures`, `signature-cert-chain` | works | `TestSignaturesTabShowsTheCertificateChain` | - |
 | Signatures: Reveal in tree | click `signature-reveal-in-tree` | works | - | - |
 | Signatures: tab issue dot and problem notice | open `signed-badcontents.pdf`, read `tab-issue-signatures` and `signature-problem` | works (red dot titled "1 signature could not be decomposed", notice at the top of the card) | - | - |

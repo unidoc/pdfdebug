@@ -168,6 +168,46 @@ func TestPdfcpuBannerDetailsNavigatesToTheFatalObject(t *testing.T) {
 	})
 }
 
+func TestValidateUAFindingSelectsTheAnnotation(t *testing.T) {
+	a := launch(t)
+	a.openFixtures("ua-structural-objr-wrong-element.pdf")
+
+	a.click(`[data-testid="detail-tab-validate"]`)
+	a.waitFor("the Validate pane", func() bool { return a.visible(`[data-testid="detail-pane-validate"]`) })
+	// A click on the select opens WebKit's native popup, so the value is set
+	// through the native setter and a bubbling change event reaches React.
+	var profile string
+	a.mustJS(`const s = document.querySelector('[data-testid="validate-profile"]');
+		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'pdfua-1-structural');
+		s.dispatchEvent(new Event('change', { bubbles: true }));
+		return s.value;`, &profile)
+	if profile != "pdfua-1-structural" {
+		t.Fatalf("Validate profile = %q, want pdfua-1-structural", profile)
+	}
+
+	a.click(`[data-testid="validate-run"]`)
+	const finding = `Array.from(document.querySelectorAll('[data-testid="validate-group-error"] [data-testid="validate-problem"]')).find(r => r.textContent.includes('Annot/Link 13 0 R, named by an OBJR of structure element 14 0 R'))`
+	a.waitFor("the objr-struct-parent error", func() bool {
+		var found bool
+		err := a.js(`return !!`+finding+`;`, &found)
+		return err == nil && found
+	})
+	var text string
+	a.mustJS(`const r = `+finding+`; return r ? r.textContent : '';`, &text)
+	for _, want := range []string{"ParentTree key 1 names 11 0 R, not 14 0 R", "ISO 32000-1:2008, 14.7.4.3, 14.7.4.4"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("finding text %q does not contain %q", text, want)
+		}
+	}
+
+	a.clickFound("the objr-struct-parent error", finding)
+	a.waitFor("the annotation 13 0 R selected in the tree", func() bool {
+		var id string
+		err := a.js(`const el = document.querySelector('[role="treeitem"][aria-selected="true"] [data-testid="tree-node"]'); return el ? el.getAttribute('data-node-id') : '';`, &id)
+		return err == nil && (id == "obj:0:13" || strings.HasSuffix(id, ">obj:0:13"))
+	})
+}
+
 func TestOpenEncryptedFileThroughThePasswordDialog(t *testing.T) {
 	a := launch(t)
 	a.waitFor("the empty state", func() bool { return a.visible(`[data-testid="open-file-button"]`) })
