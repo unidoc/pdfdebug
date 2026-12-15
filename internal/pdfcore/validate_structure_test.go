@@ -16,7 +16,7 @@ import (
 
 // uaStructureRuleIDs are the rules that read the structure report, in
 // registry order.
-var uaStructureRuleIDs = []string{"marked-content-balance", "mcid-unique", "mcid-in-parent-tree", "mcid-not-nested", "struct-elem-type"}
+var uaStructureRuleIDs = []string{"marked-content-balance", "mcid-unique", "mcid-in-parent-tree", "mcid-not-nested", "struct-elem-type", "struct-type-standard", "objr-struct-parent"}
 
 // uaContentRuleIDs are the four page-content rules.
 var uaContentRuleIDs = uaStructureRuleIDs[:4]
@@ -196,6 +196,8 @@ func TestProfileRules_PDFUAStructureRulesInOrder(t *testing.T) {
 		{"mcid-in-parent-tree", "error", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.4.4"},
 		{"mcid-not-nested", "warning", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.4.1"},
 		{"struct-elem-type", "error", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.2"},
+		{"struct-type-standard", "error", "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.3, 14.8.4"},
+		{"objr-struct-parent", "error", "ISO 14289-1:2014, 7.18.1, 7.18.5; ISO 32000-1:2008, 14.7.4.3, 14.7.4.4"},
 	}
 	got := ProfileRules(ProfilePDFUA1Structural)
 	if len(got) != len(want) {
@@ -244,7 +246,7 @@ func TestProfileRules_PDFUAChecksPhrasesNameTheirCoverageBound(t *testing.T) {
 		t.Errorf("mcid-in-parent-tree checks %q must say undecodable content is reported there as not checked", c)
 	}
 	if c := phrases["struct-elem-type"]; !strings.Contains(c, "/s") || !strings.Contains(c, "role mapping") {
-		t.Errorf("struct-elem-type checks %q must name /S and that role mapping is not checked", c)
+		t.Errorf("struct-elem-type checks %q must name /S and role mapping", c)
 	}
 }
 
@@ -301,8 +303,8 @@ func TestValidateUA_CleanFixtures(t *testing.T) {
 	for _, name := range []string{"ua-structural-clean.pdf", "structure.pdf"} {
 		t.Run(name, func(t *testing.T) {
 			res, _ := uaFixture(t, name)
-			if len(res.Rules) != 8 {
-				t.Errorf("got %d rules, want 8", len(res.Rules))
+			if len(res.Rules) != 10 {
+				t.Errorf("got %d rules, want 10", len(res.Rules))
 			}
 			for _, r := range res.Rules {
 				if !r.Evaluated || r.Findings != 0 {
@@ -1083,8 +1085,8 @@ func TestValidateUA_UnreadableCatalogWinsOverStructureFaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
-	if len(res.Rules) != 8 {
-		t.Fatalf("got %d rules, want 8", len(res.Rules))
+	if len(res.Rules) != 10 {
+		t.Fatalf("got %d rules, want 10", len(res.Rules))
 	}
 	for _, r := range res.Rules {
 		if r.Evaluated {
@@ -1110,8 +1112,8 @@ func TestValidateUA_ConcurrentWithOtherReads(t *testing.T) {
 				errs <- fmt.Errorf("Validate: %w", err)
 				return
 			}
-			if len(res.Rules) != 8 {
-				errs <- fmt.Errorf("Validate ran %d rules, want 8", len(res.Rules))
+			if len(res.Rules) != 10 {
+				errs <- fmt.Errorf("Validate ran %d rules, want 10", len(res.Rules))
 			}
 		}()
 		go func() {

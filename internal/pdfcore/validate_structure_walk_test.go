@@ -116,8 +116,8 @@ func TestValidateUA_UnreadableCatalogWinsOverWalkPanic(t *testing.T) {
 	if !walked {
 		t.Fatal("walk never reached page 1; the panic was not exercised")
 	}
-	if len(res.Rules) != 8 {
-		t.Fatalf("got %d rules, want 8", len(res.Rules))
+	if len(res.Rules) != 10 {
+		t.Fatalf("got %d rules, want 10", len(res.Rules))
 	}
 	for _, r := range res.Rules {
 		if r.Evaluated || r.Findings != 0 {

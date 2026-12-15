@@ -28,4 +28,5 @@ N:N NOT
 N:N (NOT
 N:N, NOT
 N.N; ISO
+.N.N; ISO
 N N (BER

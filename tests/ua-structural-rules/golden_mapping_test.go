@@ -104,11 +104,18 @@ const unrecorded = "unrecorded"
 // contain, or noSignal when the fault adds none. It is updated when the
 // goldens are captured again.
 var veraSignalForFixture = map[string]string{
-	"ua-structural-unbalanced.pdf":     "EMC operator does not have a balancing BMC/BDC operator",
-	"ua-structural-duplicate-mcid.pdf": "Duplicate MCID - 0",
-	"ua-structural-orphan-mcid.pdf":    "7.1-3",
-	"ua-structural-nested-mcid.pdf":    "Nested MCID - 1",
-	"ua-structural-empty-s.pdf":        "7.1-5",
+	"ua-structural-unbalanced.pdf":            "EMC operator does not have a balancing BMC/BDC operator",
+	"ua-structural-duplicate-mcid.pdf":        "Duplicate MCID - 0",
+	"ua-structural-orphan-mcid.pdf":           "7.1-3",
+	"ua-structural-nested-mcid.pdf":           "Nested MCID - 1",
+	"ua-structural-empty-s.pdf":               "7.1-5",
+	"ua-structural-objr-no-struct-parent.pdf": "7.18.5-1",
+	"ua-structural-objr-missing-key.pdf":      "7.18.5-1",
+	"ua-structural-objr-wrong-element.pdf":    "7.18.5-1",
+	"ua-structural-unmapped-type.pdf":         "7.1-5",
+	"ua-structural-rolemap-to-custom.pdf":     "7.1-5",
+	"ua-structural-rolemap-cycle.pdf":         "7.1-6",
+	"ua-structural-standard-remapped.pdf":     "7.1-7",
 }
 
 func TestVeraPDFGoldens_FaultSignalsMapToTheirRule(t *testing.T) {

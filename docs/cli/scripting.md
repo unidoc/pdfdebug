@@ -34,8 +34,12 @@ The three command families use different contracts.
   not be evaluated. Every `pdfa-1b` rule is an error rule. Under
   `pdfua-1-structural` the error rules are `mcid-in-parent-tree` (an MCID
   that does not reach the ParentTree or cannot be read, or page content that
-  cannot be read or decoded, so its MCIDs were not checked) and
-  `struct-elem-type` (a structure element without a usable `/S`). Under
+  cannot be read or decoded, so its MCIDs were not checked),
+  `struct-elem-type` (a structure element without a usable `/S`),
+  `struct-type-standard` (an `/S` that `/RoleMap` does not take to a standard
+  structure type, a `/RoleMap` cycle, or a remapped standard type) and
+  `objr-struct-parent` (an OBJR whose object does not point back to its
+  element through `/StructParent` and the ParentTree). Under
   `pdfcpu` the error rule is `pdfcpu-validator` (pdfcpu rejects the file, or
   the check could not run);
   `pdfcpu-notices` reports warnings. Under `pdfa-1b` an encrypted file that

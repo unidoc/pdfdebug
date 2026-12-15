@@ -802,6 +802,10 @@ type StructureReport struct {
 	rootNotDict          string // /StructTreeRoot is not a dictionary
 	rootReadFailed       string // the root's read failed part way
 	parentTreeIncomplete string // ParentTree entries that were not read
+
+	// roleMapNotName maps each printed /RoleMap key whose value is not a name
+	// to that value's kind ("a string", "an integer", ...).
+	roleMapNotName map[string]string
 }
 
 // RoleMapEntry is one /RoleMap mapping from a structure type to another.
@@ -813,16 +817,21 @@ type RoleMapEntry struct {
 // StructKid is one /K entry. Kind is "element", "mcid", "mcr", "objr" or
 // "error"; an error kid carries only Err.
 type StructKid struct {
-	Kind          string      `json:"kind"`
-	Element       *StructElem `json:"element,omitempty"` // kind "element"
-	MCID          *int        `json:"mcid,omitempty"`    // kinds "mcid", "mcr"
-	Page          int         `json:"page"`              // effective page number; 0 when unknown
-	PageInherited bool        `json:"pageInherited"`     // page not from the kid's own /Pg
-	StmRef        string      `json:"stmRef,omitempty"`  // kind "mcr" with /Stm
-	ObjRef        string      `json:"objRef,omitempty"`  // kind "objr": /Obj
-	ObjType       string      `json:"objType,omitempty"` // kind "objr": "Annot/Link", "XObject/Form", ...
-	Err           string      `json:"error,omitempty"`
-	index         int         // position in the /K array, counting null entries
+	Kind           string      `json:"kind"`
+	Element        *StructElem `json:"element,omitempty"` // kind "element"
+	MCID           *int        `json:"mcid,omitempty"`    // kinds "mcid", "mcr"
+	Page           int         `json:"page"`              // effective page number; 0 when unknown
+	PageInherited  bool        `json:"pageInherited"`     // page not from the kid's own /Pg
+	StmRef         string      `json:"stmRef,omitempty"`  // kind "mcr" with /Stm
+	ObjRef         string      `json:"objRef,omitempty"`  // kind "objr": /Obj
+	ObjType        string      `json:"objType,omitempty"` // kind "objr": "Annot/Link", "XObject/Form", ...
+	Err            string      `json:"error,omitempty"`
+	index          int         // position in the /K array, counting null entries
+	owner          string      // kind "objr": claiming element's ref; "" for the root, directElement for a direct element
+	objErr         string      // kind "objr": why /Obj is unusable; "" when it names a dictionary or stream
+	objNodeID      string      // kind "objr": tree node ID of /Obj; "" when /Obj is not a reference
+	link           string      // kind "objr": why /Obj's /StructParent does not lead back to owner; "" when it does or objErr is set
+	linkMissingKey bool        // kind "objr": /StructParent is not a key of the ParentTree as read
 }
 
 // StructElem is one structure element. Text fields are decoded text strings;
@@ -844,6 +853,8 @@ type StructElem struct {
 	Err           string       `json:"error,omitempty"`
 	sErr          string       // why /S is unusable; "" when S is set or /S was not read
 	readErr       string       // the guarded read of the element failed
+	roleErr       string       // why the /RoleMap walk of /S stopped (cycle, empty name); "" otherwise
+	roleNames     []string     // printed names of the /RoleMap walk that struct-type-standard reads (see keyRoleNames); nil when S is ""
 }
 
 // StructPage is one numbered page of a StructureReport: its ParentTree array

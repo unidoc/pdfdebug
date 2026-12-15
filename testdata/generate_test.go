@@ -1075,11 +1075,25 @@ const uaStructuralXMP = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 // at the start of the content), "duplicate-mcid" (the second stream marks
 // MCID 0 again), "orphan-mcid" (the second stream also marks MCID 2, which has
 // no ParentTree slot), "nested-mcid" (MCID 1 opens inside the open MCID 0
-// sequence) and "empty-s" (the second P has /S with the empty name).
+// sequence), "empty-s" (the second P has /S with the empty name),
+// "unmapped-type" (the second element has /S /Custom and no /RoleMap),
+// "rolemap-to-custom" (/Custom mapped to /Other), "rolemap-cycle" (/Custom ->
+// /Other -> /Custom), "rolemap-chain" (/Custom -> /Other -> /P, no fault) and
+// "standard-remapped" (/RoleMap maps /P to /Span). The "objr-*" variants add
+// a Link annotation 13 0 R on the page and a Link element 14 0 R under
+// Document whose OBJR names it, with ParentTree key 1 for the annotation's
+// /StructParent: "objr-linked" (key 1 names 14 0 R, no fault),
+// "objr-no-struct-parent" (the annotation has no /StructParent),
+// "objr-missing-key" (/StructParent 7, which is not a ParentTree key) and
+// "objr-wrong-element" (key 1 names the P element 11 0 R).
 func uaStructuralPDF(fault string) []byte {
 	first := "/P <</MCID 0>> BDC 0 0 m 100 100 l S EMC"
 	second := "/P <</MCID 1>> BDC 0 100 m 100 0 l S EMC"
 	secondS := "/P"
+	roleMap := ""
+	objr := strings.HasPrefix(fault, "objr-")
+	structParent := "/StructParent 1 "
+	slot := "14 0 R"
 	switch fault {
 	case "unbalanced":
 		first = "EMC " + first
@@ -1092,21 +1106,54 @@ func uaStructuralPDF(fault string) []byte {
 		second = "/Artifact BMC 0 50 m 100 50 l S EMC"
 	case "empty-s":
 		secondS = "/"
+	case "unmapped-type":
+		secondS = "/Custom"
+	case "rolemap-to-custom":
+		secondS = "/Custom"
+		roleMap = "/RoleMap << /Custom /Other >> "
+	case "rolemap-cycle":
+		secondS = "/Custom"
+		roleMap = "/RoleMap << /Custom /Other /Other /Custom >> "
+	case "rolemap-chain":
+		secondS = "/Custom"
+		roleMap = "/RoleMap << /Custom /Other /Other /P >> "
+	case "standard-remapped":
+		roleMap = "/RoleMap << /P /Span >> "
+	case "objr-no-struct-parent":
+		structParent = ""
+	case "objr-missing-key":
+		structParent = "/StructParent 7 "
+	case "objr-wrong-element":
+		slot = "11 0 R"
 	}
-	return complAssemblePDF([]string{
+	pageExtra, nums, nextKey, docKids := "", "0 [11 0 R 12 0 R]", 1, "11 0 R 12 0 R"
+	if objr {
+		pageExtra = "/Annots [13 0 R] /Tabs /S "
+		nums += " 1 " + slot
+		nextKey = 2
+		docKids += " 14 0 R"
+	}
+	objs := []string{
 		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-US) /StructTreeRoot 5 0 R /ViewerPreferences << /DisplayDocTitle true >> /Metadata 4 0 R >>\nendobj\n",
 		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [6 0 R 7 0 R] /StructParents 0 /Resources << >> >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [6 0 R 7 0 R] /StructParents 0 " + pageExtra + "/Resources << >> >>\nendobj\n",
 		complStreamObj(4, "/Type /Metadata /Subtype /XML ", uaStructuralXMP),
-		"5 0 obj\n<< /Type /StructTreeRoot /K 10 0 R /ParentTree 8 0 R /ParentTreeNextKey 1 >>\nendobj\n",
+		fmt.Sprintf("5 0 obj\n<< /Type /StructTreeRoot /K 10 0 R /ParentTree 8 0 R /ParentTreeNextKey %d %s>>\nendobj\n", nextKey, roleMap),
 		complStreamObj(6, "", first),
 		complStreamObj(7, "", second),
-		"8 0 obj\n<< /Nums [0 [11 0 R 12 0 R]] >>\nendobj\n",
+		"8 0 obj\n<< /Nums [" + nums + "] >>\nendobj\n",
 		"9 0 obj\n<< /Title (UA structural fixture) >>\nendobj\n",
-		"10 0 obj\n<< /Type /StructElem /S /Document /P 5 0 R /K [11 0 R 12 0 R] >>\nendobj\n",
+		"10 0 obj\n<< /Type /StructElem /S /Document /P 5 0 R /K [" + docKids + "] >>\nendobj\n",
 		"11 0 obj\n<< /Type /StructElem /S /P /P 10 0 R /Pg 3 0 R /K 0 >>\nendobj\n",
 		"12 0 obj\n<< /Type /StructElem /S " + secondS + " /P 10 0 R /Pg 3 0 R /K 1 >>\nendobj\n",
-	}, "/Info 9 0 R ")
+	}
+	if objr {
+		objs = append(objs,
+			"13 0 obj\n<< /Type /Annot /Subtype /Link /Rect [100 600 300 620] /Border [0 0 0] /Contents (Example link) /A << /S /URI /URI (https://example.com/) >> "+structParent+"/P 3 0 R >>\nendobj\n",
+			"14 0 obj\n<< /Type /StructElem /S /Link /P 10 0 R /Pg 3 0 R /Alt (Example link) /K << /Type /OBJR /Obj 13 0 R >> >>\nendobj\n",
+		)
+	}
+	return complAssemblePDF(objs, "/Info 9 0 R ")
 }
 
 // pdfaCleanContent builds a minimal PDF/A-1b file that veraPDF --flavour 1b
@@ -1530,6 +1577,15 @@ func TestGenerateFixtures(t *testing.T) {
 		{"ua-structural-orphan-mcid.pdf", func() []byte { return uaStructuralPDF("orphan-mcid") }},
 		{"ua-structural-nested-mcid.pdf", func() []byte { return uaStructuralPDF("nested-mcid") }},
 		{"ua-structural-empty-s.pdf", func() []byte { return uaStructuralPDF("empty-s") }},
+		{"ua-structural-objr-linked.pdf", func() []byte { return uaStructuralPDF("objr-linked") }},
+		{"ua-structural-objr-no-struct-parent.pdf", func() []byte { return uaStructuralPDF("objr-no-struct-parent") }},
+		{"ua-structural-objr-missing-key.pdf", func() []byte { return uaStructuralPDF("objr-missing-key") }},
+		{"ua-structural-objr-wrong-element.pdf", func() []byte { return uaStructuralPDF("objr-wrong-element") }},
+		{"ua-structural-unmapped-type.pdf", func() []byte { return uaStructuralPDF("unmapped-type") }},
+		{"ua-structural-rolemap-to-custom.pdf", func() []byte { return uaStructuralPDF("rolemap-to-custom") }},
+		{"ua-structural-rolemap-cycle.pdf", func() []byte { return uaStructuralPDF("rolemap-cycle") }},
+		{"ua-structural-rolemap-chain.pdf", func() []byte { return uaStructuralPDF("rolemap-chain") }},
+		{"ua-structural-standard-remapped.pdf", func() []byte { return uaStructuralPDF("standard-remapped") }},
 	}
 	for _, fx := range complFixtures {
 		t.Run(fx.name, func(t *testing.T) {

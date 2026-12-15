@@ -3,6 +3,7 @@ package pdfcore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -65,6 +66,9 @@ type structureWalker struct {
 	// the page-tree walk.
 	pageNums map[int]int
 	roleMap  map[string]string
+	// roleWalks holds the mapRole result per raw /S, so elements with the
+	// same /S walk /RoleMap once and share one roleNames.
+	roleWalks map[string]roleWalk
 	// visited holds the object numbers of every element and indirect /K
 	// array already walked.
 	visited map[int]bool
@@ -82,6 +86,13 @@ type structureWalker struct {
 	streamMemo map[string]decodedStream
 	// decodes counts content stream decodes.
 	decodes int
+}
+
+// roleWalk is one mapRole result.
+type roleWalk struct {
+	mapped string
+	path   []string
+	msg    string
 }
 
 // decodedStream is one content stream's tokens, or the error that stopped
@@ -103,6 +114,7 @@ func newStructureWalker(ctx *pdfcpu_model.Context) *structureWalker {
 		},
 		pageNums:   map[int]int{},
 		roleMap:    map[string]string{},
+		roleWalks:  map[string]roleWalk{},
 		visited:    map[int]bool{},
 		claims:     map[int]map[int][]string{},
 		parentTree: map[int]pdfcpu_types.Object{},
@@ -328,6 +340,10 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 				to := nameOf(v)
 				if _, isName := v.(pdfcpu_types.Name); !isName {
 					w.problem(where, fmt.Sprintf("/RoleMap /%s maps to %s, not a name", nameText(k), objKind(v)))
+					if r.roleMapNotName == nil {
+						r.roleMapNotName = map[string]string{}
+					}
+					r.roleMapNotName[nameText(k)] = objKind(v)
 				} else {
 					w.roleMap[k] = to
 				}
@@ -428,7 +444,7 @@ func (w *structureWalker) kid(raw pdfcpu_types.Object, owner string, page, depth
 			return w.mcrKid(v, owner, page)
 		case "OBJR":
 			c.OBJRKids++
-			return w.objrKid(v, page)
+			return w.objrKid(v, owner, page)
 		}
 		return w.elementKid(v, ref, page, depth+1)
 	}
@@ -511,9 +527,10 @@ func (w *structureWalker) mcrKid(d pdfcpu_types.Dict, owner string, page int) *S
 	return k
 }
 
-// objrKid reads an object reference dictionary.
-func (w *structureWalker) objrKid(d pdfcpu_types.Dict, page int) *StructKid {
-	k := &StructKid{Kind: "objr"}
+// objrKid reads an object reference dictionary claimed by owner (the
+// element's ref, "" for the root, directElement for a direct element).
+func (w *structureWalker) objrKid(d pdfcpu_types.Dict, owner string, page int) *StructKid {
+	k := &StructKid{Kind: "objr", owner: owner}
 	var errs []string
 	var msg string
 	k.Page, k.PageInherited, msg = w.kidPage(d, page)
@@ -522,11 +539,12 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, page int) *StructKid {
 	ref, isRef := objRaw.(pdfcpu_types.IndirectRef)
 	switch {
 	case !found:
-		errs = append(errs, "OBJR has no /Obj")
+		k.objErr = "OBJR has no /Obj"
 	case !isRef:
-		errs = append(errs, fmt.Sprintf("OBJR /Obj is %s, not a reference", objKind(objRaw)))
+		k.objErr = fmt.Sprintf("OBJR /Obj is %s, not a reference", objKind(objRaw))
 	default:
 		k.ObjRef = refString(ref)
+		k.objNodeID = nodeIDForRef(ref)
 		target := w.deref(ref)
 		var td pdfcpu_types.Dict
 		switch t := target.(type) {
@@ -535,9 +553,9 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, page int) *StructKid {
 		case pdfcpu_types.StreamDict:
 			td = t.Dict
 		case nil:
-			errs = append(errs, fmt.Sprintf("OBJR /Obj %s does not resolve to an object", k.ObjRef))
+			k.objErr = fmt.Sprintf("OBJR /Obj %s does not resolve to an object", k.ObjRef)
 		default:
-			errs = append(errs, fmt.Sprintf("OBJR /Obj %s is %s, not a dictionary or stream", k.ObjRef, objKind(target)))
+			k.objErr = fmt.Sprintf("OBJR /Obj %s is %s, not a dictionary or stream", k.ObjRef, objKind(target))
 		}
 		if td != nil {
 			var parts []string
@@ -547,10 +565,47 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, page int) *StructKid {
 				}
 			}
 			k.ObjType = strings.Join(parts, "/")
+			k.link, k.linkMissingKey = w.objLink(td, owner)
 		}
 	}
+	errs = appendErr(errs, k.objErr)
 	k.Err = strings.Join(errs, "; ")
 	return k
+}
+
+// objLink returns "" when the /StructParent of an OBJR's target td is a
+// ParentTree key whose value is a reference to the element owner, else why
+// not, as a clause that follows the target's description. missingKey reports
+// that /StructParent is not a key of the ParentTree as read, the one answer
+// an unread part of the tree could change.
+func (w *structureWalker) objLink(td pdfcpu_types.Dict, owner string) (link string, missingKey bool) {
+	o, found := td.Find("StructParent")
+	if !found {
+		return "has no /StructParent", false
+	}
+	n, ok := w.deref(o).(pdfcpu_types.Integer)
+	if !ok {
+		return fmt.Sprintf("/StructParent is %s, not an integer", objKind(w.deref(o))), false
+	}
+	key := int(n)
+	if !w.report.HasParentTree {
+		return fmt.Sprintf("/StructParent %d but the document has no ParentTree", key), false
+	}
+	v, ok := w.parentTree[key]
+	if !ok {
+		return fmt.Sprintf("/StructParent %d is not a ParentTree key", key), true
+	}
+	if _, isArr := w.deref(v).(pdfcpu_types.Array); isArr {
+		return fmt.Sprintf("/StructParent %d: ParentTree key %d holds an array, not a structure element", key, key), false
+	}
+	ref, _, msg := w.elementRefOf(v)
+	switch {
+	case msg != "":
+		return fmt.Sprintf("/StructParent %d: ParentTree key %d: %s", key, key, msg), false
+	case ref != owner:
+		return fmt.Sprintf("/StructParent %d: ParentTree key %d names %s, not %s", key, key, ref, owner), false
+	}
+	return "", false
 }
 
 // elementKid walks one structure element at depth (1 = a kid of the root).
@@ -603,9 +658,17 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 		errs = append(errs, fmt.Sprintf("/Type /%s is not StructElem", nameText(typ)))
 	}
 	if rawS != "" {
-		mapped, msg := w.mapRole(rawS)
-		e.MappedS = nameText(mapped)
-		errs = appendErr(errs, msg)
+		rw, ok := w.roleWalks[rawS]
+		if !ok {
+			var path []string
+			rw.mapped, path, rw.msg = w.mapRole(rawS)
+			rw.path = keyRoleNames(path)
+			w.roleWalks[rawS] = rw
+		}
+		e.MappedS = nameText(rw.mapped)
+		e.roleNames = rw.path
+		e.roleErr = rw.msg
+		errs = appendErr(errs, rw.msg)
 	}
 
 	if pg, found := d.Find("Pg"); found {
@@ -642,13 +705,40 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	e.Kids = w.walkK(d["K"], id, e.Page, depth)
 }
 
+// keyRoleNames keeps the names of a /RoleMap walk that struct-type-standard
+// reads: the first, the first standard structure type and the name after it,
+// and the last, in walk order. Keeping only these holds memory to a few names
+// per distinct /S however long the chain is.
+func keyRoleNames(path []string) []string {
+	if len(path) == 0 {
+		return nil
+	}
+	keep := []int{0}
+	if std := slices.IndexFunc(path, func(n string) bool { return standardStructTypes[n] }); std > 0 {
+		keep = append(keep, std)
+		if std+1 < len(path) {
+			keep = append(keep, std+1)
+		}
+	} else if std == 0 && len(path) > 1 {
+		keep = append(keep, 1)
+	}
+	if last := len(path) - 1; keep[len(keep)-1] != last {
+		keep = append(keep, last)
+	}
+	names := make([]string, len(keep))
+	for i, k := range keep {
+		names[i] = path[k]
+	}
+	return names
+}
+
 // mapRole follows the raw name s through /RoleMap until a name with no
-// mapping, and returns that raw name. A cycle or a mapping to the empty name
-// stops the walk and is returned as msg (names printed through nameText) with
-// mapped "".
-func (w *structureWalker) mapRole(s string) (mapped, msg string) {
+// mapping, and returns that raw name and the printed names of the walk, s
+// first. A cycle or a mapping to the empty name stops the walk and is
+// returned as msg (names printed through nameText) with mapped "".
+func (w *structureWalker) mapRole(s string) (mapped string, path []string, msg string) {
 	seen := map[string]bool{s: true}
-	path := []string{nameText(s)}
+	path = []string{nameText(s)}
 	cur := s
 	for {
 		to, ok := w.roleMap[cur]
@@ -656,19 +746,19 @@ func (w *structureWalker) mapRole(s string) (mapped, msg string) {
 			break
 		}
 		if to == "" {
-			return "", fmt.Sprintf("/RoleMap maps /%s to an empty name", nameText(cur))
+			return "", path, fmt.Sprintf("/RoleMap maps /%s to an empty name", nameText(cur))
 		}
 		path = append(path, nameText(to))
 		if seen[to] {
-			return "", "/RoleMap cycle: " + strings.Join(path, " -> ")
+			return "", path, "/RoleMap cycle: " + strings.Join(path, " -> ")
 		}
 		seen[to] = true
 		cur = to
 	}
 	if cur == s {
-		return "", ""
+		return "", path, ""
 	}
-	return cur, ""
+	return cur, path, ""
 }
 
 // pageOf resolves a /Pg value to a page number. pgRef is its "N G R" (or

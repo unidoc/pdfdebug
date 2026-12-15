@@ -253,6 +253,55 @@ func checkMCIDNotNested(_ *DocumentState, rep *StructureReport) ([]ruleHit, erro
 	return hits, nil
 }
 
+// standardStructTypes is the set of standard structure types of ISO 32000-1
+// 14.8.4 (Tables 333-340), the set PDF/UA-1 role mapping must reach.
+var standardStructTypes = map[string]bool{
+	"Document": true, "Part": true, "Art": true, "Sect": true, "Div": true, "BlockQuote": true,
+	"Caption": true, "TOC": true, "TOCI": true, "Index": true, "NonStruct": true, "Private": true,
+	"P": true, "H": true, "H1": true, "H2": true, "H3": true, "H4": true, "H5": true, "H6": true,
+	"L": true, "LI": true, "Lbl": true, "LBody": true,
+	"Table": true, "TR": true, "TH": true, "TD": true, "THead": true, "TBody": true, "TFoot": true,
+	"Span": true, "Quote": true, "Note": true, "Reference": true, "BibEntry": true, "Code": true,
+	"Link": true, "Annot": true, "Ruby": true, "RB": true, "RT": true, "RP": true,
+	"Warichu": true, "WT": true, "WP": true,
+	"Figure": true, "Formula": true, "Form": true,
+}
+
+// eachStructKid calls fn on every kid reached from kids, depth first, with
+// the element holding it (nil for the root's kids) and holder, the text that
+// names that holder: "the structure tree root", the element's ref, or
+// "/K index N of <holder>" for a direct element.
+func eachStructKid(kids []*StructKid, parent *StructElem, holder string, fn func(k *StructKid, parent *StructElem, holder string)) {
+	for _, k := range kids {
+		fn(k, parent, holder)
+		if k.Kind != "element" || k.Element == nil {
+			continue
+		}
+		next := k.Element.Ref
+		if next == "" {
+			next = fmt.Sprintf("/K index %d of %s", k.index, holder)
+		}
+		eachStructKid(k.Element.Kids, k.Element, next, fn)
+	}
+}
+
+// elementName names the element of kid k held by holder in a message.
+func elementName(k *StructKid, holder string) string {
+	if k.Element.Ref != "" {
+		return "structure element " + k.Element.Ref
+	}
+	return fmt.Sprintf("direct structure element at /K index %d of %s", k.index, holder)
+}
+
+// rootUnreadable returns an error when the structure tree root is not a
+// dictionary or its read failed, so a rule over the tree is not evaluated.
+func rootUnreadable(rep *StructureReport) error {
+	if msg := cmp.Or(rep.rootNotDict, rep.rootReadFailed); msg != "" {
+		return fmt.Errorf("structure tree root could not be read: %s", asciiText(msg))
+	}
+	return nil
+}
+
 // checkStructElemType flags every structure element reached from
 // /StructTreeRoot /K whose /S is absent, empty or not a name (ISO 32000-1
 // 14.7.2), and every element whose read failed before its /S was read, as not
@@ -260,35 +309,127 @@ func checkMCIDNotNested(_ *DocumentState, rep *StructureReport) ([]ruleHit, erro
 // leaves the rule not evaluated; an absent root, a dangling reference
 // included, is struct-tree-root's finding, not this rule's.
 func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
-	if msg := cmp.Or(rep.rootNotDict, rep.rootReadFailed); msg != "" {
-		return nil, fmt.Errorf("structure tree root could not be read: %s", asciiText(msg))
+	if err := rootUnreadable(rep); err != nil {
+		return nil, err
 	}
 	var hits []ruleHit
-	var walk func(kids []*StructKid, owner string)
-	walk = func(kids []*StructKid, owner string) {
-		for _, k := range kids {
-			if k.Kind != "element" || k.Element == nil {
-				continue
+	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
+		if k.Kind != "element" || k.Element == nil {
+			return
+		}
+		e := k.Element
+		switch {
+		case e.sErr != "":
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", elementName(k, holder), e.sErr)))
+		case e.S == "" && e.readErr != "":
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /S was not checked", elementName(k, holder), asciiText(e.readErr))))
+		}
+	})
+	return hits, nil
+}
+
+// checkStructTypeStandard flags every structure element whose /S, followed
+// through /RoleMap, does not end at a standard structure type of ISO 32000-1
+// 14.8.4, as ISO 14289-1 7.1 requires: a walk stopped by a /RoleMap cycle or a
+// mapping to the empty name, a walk whose first standard type /RoleMap maps
+// further, and a walk that reaches no standard type (naming a /RoleMap entry
+// whose value is not a name when the walk ends there). At most one finding
+// per element, in that order. An element whose read failed before its role walk is reported
+// as not checked. Elements without a usable /S are struct-elem-type's. A
+// structure tree root that is not a dictionary or could not be read leaves
+// the rule not evaluated.
+func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
+	if err := rootUnreadable(rep); err != nil {
+		return nil, err
+	}
+	var hits []ruleHit
+	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
+		if k.Kind != "element" || k.Element == nil || k.Element.S == "" {
+			return
+		}
+		e := k.Element
+		if e.readErr != "" && len(e.roleNames) == 0 {
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its role mapping was not checked", elementName(k, holder), asciiText(e.readErr))))
+			return
+		}
+		path := e.roleNames
+		if len(path) == 0 {
+			path = []string{e.S}
+		}
+		at := fmt.Sprintf("%s /S /%s", elementName(k, holder), asciiText(e.S))
+		std := slices.IndexFunc(path, func(n string) bool { return standardStructTypes[n] })
+		var msg string
+		switch {
+		case e.roleErr != "":
+			msg = fmt.Sprintf("%s: %s", at, asciiText(e.roleErr))
+		case std >= 0 && std < len(path)-1:
+			msg = fmt.Sprintf("%s reaches the standard structure type /%s, which /RoleMap remaps to /%s", at, path[std], asciiText(path[std+1]))
+		case std >= 0:
+			return
+		case rep.roleMapNotName[path[len(path)-1]] != "":
+			last := path[len(path)-1]
+			msg = fmt.Sprintf("%s is not a standard structure type and /RoleMap maps /%s to %s, not a name", at, asciiText(last), rep.roleMapNotName[last])
+		case e.MappedS == "":
+			msg = at + " is not a standard structure type and /RoleMap does not map it"
+		default:
+			msg = fmt.Sprintf("%s maps to /%s, which is not a standard structure type", at, asciiText(e.MappedS))
+		}
+		hits = append(hits, objHit(e.Ref, e.NodeID, msg))
+	})
+	return hits, nil
+}
+
+// checkOBJRStructParent flags every OBJR in the structure tree whose object
+// does not link back to the element holding the OBJR: its /StructParent must
+// be a ParentTree key whose value is that element (ISO 32000-1 14.7.4.3,
+// 14.7.4.4). An OBJR with no usable /Obj, one held by the root and one held by
+// a direct element are reported too. A finding is on the OBJR's object when
+// /Obj names one, else on the holding element, or document-level when that
+// element is direct or the root. A structure tree root that is not a
+// dictionary or could not be read leaves the rule not evaluated. When the
+// ParentTree was read only in part, an OBJR whose /StructParent is not a key
+// of the tree as read is reported as not checked next to the other findings,
+// and the rule is not evaluated when there are no other findings.
+func checkOBJRStructParent(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
+	if err := rootUnreadable(rep); err != nil {
+		return nil, err
+	}
+	type heldOBJR struct {
+		k      *StructKid
+		parent *StructElem
+		holder string
+	}
+	var objrs []heldOBJR
+	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, parent *StructElem, holder string) {
+		if k.Kind == "objr" {
+			objrs = append(objrs, heldOBJR{k, parent, holder})
+		}
+	})
+	var hits, unchecked []ruleHit
+	for _, o := range objrs {
+		k := o.k
+		at := fmt.Sprintf("/K index %d of %s", k.index, o.holder)
+		switch {
+		case k.objErr != "":
+			msg := fmt.Sprintf("OBJR at %s has no usable /Obj (%s)", at, asciiText(k.objErr))
+			if o.parent != nil && o.parent.Ref != "" {
+				hits = append(hits, objHit(o.parent.Ref, o.parent.NodeID, msg))
+			} else {
+				hits = append(hits, objHit("", "", msg))
 			}
-			e := k.Element
-			at := fmt.Sprintf("/K index %d of %s", k.index, owner)
-			name := "direct structure element at " + at
-			if e.Ref != "" {
-				name = "structure element " + e.Ref
-			}
-			switch {
-			case e.sErr != "":
-				hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", name, e.sErr)))
-			case e.S == "" && e.readErr != "":
-				hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /S was not checked", name, asciiText(e.readErr))))
-			}
-			next := e.Ref
-			if next == "" {
-				next = at
-			}
-			walk(e.Kids, next)
+		case k.owner == "":
+			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("OBJR %s at %s is not held by a structure element", k.ObjRef, at)))
+		case k.owner == directElement:
+			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("OBJR %s at %s is held by a direct structure element, which no ParentTree entry can reference", k.ObjRef, at)))
+		case k.linkMissingKey && rep.parentTreeIncomplete != "":
+			unchecked = append(unchecked, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("OBJR %s at %s: its /StructParent link was not checked because the ParentTree could not be read in full (%s)", k.ObjRef, at, asciiText(rep.parentTreeIncomplete))))
+		case k.link != "":
+			typ := cmp.Or(k.ObjType, "object")
+			hits = append(hits, objHit(k.ObjRef, k.objNodeID, fmt.Sprintf("%s %s, named by an OBJR of structure element %s, %s", asciiText(typ), k.ObjRef, k.owner, asciiText(k.link))))
 		}
 	}
-	walk(rep.Elements, "the structure tree root")
-	return hits, nil
+	if len(unchecked) > 0 && len(hits) == 0 {
+		return nil, fmt.Errorf("the ParentTree could not be read in full, so its entries are unknown: %s", asciiText(rep.parentTreeIncomplete))
+	}
+	return append(hits, unchecked...), nil
 }
