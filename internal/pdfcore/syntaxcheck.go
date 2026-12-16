@@ -189,6 +189,9 @@ func (w *syntaxWalk) run() error {
 		}
 	}
 
+	// pdfcpu drops an offset-0 entry of a classic table with a notice, but
+	// keeps one from a cross-reference stream silently and reads it as null.
+	offsetZero := map[int]bool{}
 	for _, objNr := range slices.Sorted(maps.Keys(xrt.Table)) {
 		if err := w.ctx.Err(); err != nil {
 			return err
@@ -197,7 +200,11 @@ func (w *syntaxWalk) run() error {
 		if objNr == 0 || entry == nil || entry.Free {
 			continue
 		}
-		if entry.ObjectStream == nil && (entry.Offset == nil || *entry.Offset <= 0) {
+		if entry.ObjectStream == nil && entry.Offset != nil && *entry.Offset == 0 {
+			offsetZero[objNr] = true
+			continue
+		}
+		if entry.ObjectStream == nil && (entry.Offset == nil || *entry.Offset < 0) {
 			continue
 		}
 		// pdfcpu reads cross-reference stream dictionaries and /Encrypt
@@ -226,8 +233,12 @@ func (w *syntaxWalk) run() error {
 
 	for _, n := range notices {
 		if n.Phase == pdfcpu_model.NoticePhaseRead && n.Disposition == pdfcpu_model.NoticeSkipped && n.ObjectNumber > 0 {
+			delete(offsetZero, n.ObjectNumber)
 			w.add("xref-entry", ruleHit{message: invalidBytesText(fmt.Sprintf("object %d: %s; pdfcpu skips it", n.ObjectNumber, n.Message))})
 		}
+	}
+	for _, objNr := range slices.Sorted(maps.Keys(offsetZero)) {
+		w.add("xref-entry", ruleHit{message: fmt.Sprintf("object %d: in-use xref stream entry has offset 0; pdfcpu reads it as null", objNr)})
 	}
 	// RepairOffset leaves out the end of line before the xref keyword, so it
 	// is not where startxref points and the message does not say it is.

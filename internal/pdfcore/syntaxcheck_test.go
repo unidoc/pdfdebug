@@ -1042,3 +1042,32 @@ func TestSyntaxCheck_ReadBudgetWithoutAnObjectLimitUsesPdfcpuDefault(t *testing.
 		t.Error("pdfcpu's default object limit is not positive")
 	}
 }
+
+// An in-use cross-reference stream entry with offset 0, which pdfcpu keeps
+// and reads as null without a notice, is one document-level xref-entry.
+func TestSyntaxCheck_OffsetZeroXrefStreamEntryIsReported(t *testing.T) {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.5\n")
+	offsets := writeObjects(&b, objs)
+	xref := b.Len()
+	row := func(typ byte, off int, gen uint16) []byte {
+		return []byte{typ, byte(off >> 24), byte(off >> 16), byte(off >> 8), byte(off), byte(gen >> 8), byte(gen)}
+	}
+	rows := row(0, 0, 0xFFFF)
+	for _, off := range append(offsets, 0, xref) {
+		rows = append(rows, row(1, off, 0)...)
+	}
+	fmt.Fprintf(&b, "5 0 obj\n<< /Type /XRef /Size 6 /W [1 4 2] /Root 1 0 R /Length %d >>\nstream\n", len(rows))
+	b.Write(rows)
+	fmt.Fprintf(&b, "\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", xref)
+
+	res := validateSyntaxBytes(t, "syntax-xref-stream-offset-zero", b.Bytes())
+	assertSyntaxRulesEvaluated(t, res)
+	if len(res.Problems) != 1 || res.Problems[0].RuleID != "xref-entry" {
+		t.Fatalf("problems = %+v, want one xref-entry", res.Problems)
+	}
+	if want := "object 4: in-use xref stream entry has offset 0; pdfcpu reads it as null"; res.Problems[0].Message != want {
+		t.Errorf("message = %q, want %q", res.Problems[0].Message, want)
+	}
+}

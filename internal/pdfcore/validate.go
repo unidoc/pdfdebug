@@ -314,7 +314,7 @@ var ruleRegistry = []rule{
 	{
 		id: "xref-entry", profile: ProfileSyntax, severity: "warning",
 		specRef: "ISO 32000-1:2008, 7.5.4",
-		checks:  "cross-reference data pdfcpu reads around: an in-use entry with offset 0, which it skips, and a startxref offset that lands before the xref keyword, after which it reads each object that does not parse at its table offset a fixed number of bytes further on; a table pdfcpu rebuilds by scanning the file is not detected",
+		checks:  "cross-reference data pdfcpu reads around: an in-use entry with offset 0, which it skips or reads as null, and a startxref offset that lands before the xref keyword, after which it reads each object that does not parse at its table offset a fixed number of bytes further on; a table pdfcpu rebuilds by scanning the file is not detected",
 	},
 }
 

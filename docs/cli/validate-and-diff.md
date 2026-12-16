@@ -88,9 +88,9 @@ entry whose offset points at another object's header, so pdfcpu shows that
 object under the entry's number. `object-null` (warning) is an object that
 reads as null with no parse error: an empty body, `null`, or tokens pdfcpu
 reads as null. `xref-entry` (warning) is cross-reference data pdfcpu reads
-around: an in-use entry with offset 0, which it skips, and a `startxref` that
-lands before the `xref` keyword, after which pdfcpu reads objects a fixed
-number of bytes past their table offsets. For example:
+around: an in-use entry with offset 0, which it skips or reads as null, and a
+`startxref` that lands before the `xref` keyword, after which pdfcpu reads
+objects a fixed number of bytes past their table offsets. For example:
 
 ```
 [object-syntax] object 5 0 at offset 296: pdfcpu's strict parser rejects it (parse: corrupt dictionary key: parse: corrupt name object); the relaxed reading pdfdebug shows skips or replaces part of it
