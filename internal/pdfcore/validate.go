@@ -36,11 +36,15 @@ const (
 	// the file: pdfcpu-validator (error) holds its fatal problem and
 	// pdfcpu-notices (warning) the notices from its validation report.
 	ProfilePdfcpu = "pdfcpu"
+	// ProfileSyntax re-reads every in-use object with pdfcpu's strict parser
+	// on a separate parse of the file: object-unreadable, object-syntax and
+	// object-header (error), object-null and xref-entry (warning).
+	ProfileSyntax = "syntax"
 )
 
 // ValidProfiles lists every accepted --profile value, in display order. Used by
 // the CLI to report an unknown profile and by callers to enumerate choices.
-var ValidProfiles = []string{ProfilePDFA1B, ProfilePDFUA1Structural, ProfilePdfcpu}
+var ValidProfiles = []string{ProfilePDFA1B, ProfilePDFUA1Structural, ProfilePdfcpu, ProfileSyntax}
 
 // DisclaimerText is the always-visible honesty guardrail. It states
 // plainly that the checks are structural only and defers authoritative
@@ -142,8 +146,9 @@ type ruleHit struct {
 // checkStructure is set. check reads the document; checkStructure reads the
 // run's structure report, after the engine has read the catalog. Either
 // returns an error when it could not read what it needs to decide; the rule
-// is then reported as not evaluated. The pdfcpu profile's rules set neither:
-// one pdfcpu run decides both (see validatePdfcpu).
+// is then reported as not evaluated. The pdfcpu and syntax profiles' rules
+// set neither: one run decides all of a profile's rules (see validatePdfcpu
+// and validateSyntax).
 type rule struct {
 	id       string
 	profile  string
@@ -161,7 +166,9 @@ type rule struct {
 // mcid-in-parent-tree, struct-elem-type, struct-type-standard and
 // objr-struct-parent are "error" and gate, matching the faults veraPDF fails a
 // file on; the catalog rules and the balance, uniqueness and nesting rules are
-// "warning" (they do not gate).
+// "warning" (they do not gate). The syntax profile's object-unreadable,
+// object-syntax and object-header rules are "error"; object-null and
+// xref-entry are "warning".
 //
 // RULE DELTA (veraPDF checks we deliberately do NOT implement - the structural
 // firewall, cross-referenced from tests/compliance-validation/
@@ -283,6 +290,32 @@ var ruleRegistry = []rule{
 		specRef: "pdfcpu",
 		checks:  "repairs, digested violations and skipped objects pdfcpu records in its validation report",
 	},
+	// --- pdfcpu's strict object parser on a separate parse (unreadable, syntax, header error; null, xref warning)
+	{
+		id: "object-unreadable", profile: ProfileSyntax, severity: "error",
+		specRef: "ISO 32000-1:2008, 7.3, 7.3.10",
+		checks:  "every in-use object, in an object stream or not, that pdfcpu cannot parse, an object holding only a comment included; pdfcpu skips it and pdfdebug shows it as null",
+	},
+	{
+		id: "object-syntax", profile: ProfileSyntax, severity: "error",
+		specRef: "ISO 32000-1:2008, 7.3.7",
+		checks:  "every in-use object, in an object stream or not, that pdfcpu's relaxed parser reads only by skipping or replacing part of it: a dictionary key that is not a name, a duplicate key, or anything else pdfcpu's strict parser rejects; what pdfdebug shows differs from what was written. Faults pdfcpu repairs without an error even in strict mode are not detected: a key followed by a line break and no value, and unknown tokens such as foo or <zz> used as values",
+	},
+	{
+		id: "object-header", profile: ProfileSyntax, severity: "error",
+		specRef: "ISO 32000-1:2008, 7.3.10, 7.5.4",
+		checks:  "the object header at each in-use entry's offset names that entry's object number and generation (objects in object streams have no header and are not checked)",
+	},
+	{
+		id: "object-null", profile: ProfileSyntax, severity: "warning",
+		specRef: "ISO 32000-1:2008, 7.3.9, 7.3.10",
+		checks:  "in-use objects that read as null with no parse error: the body is empty or white space, written as null, or holds tokens pdfcpu reads as null; pdfcpu gives no reason",
+	},
+	{
+		id: "xref-entry", profile: ProfileSyntax, severity: "warning",
+		specRef: "ISO 32000-1:2008, 7.5.4",
+		checks:  "cross-reference data pdfcpu reads around: an in-use entry with offset 0, which it skips or reads as null, and a startxref offset that lands before the xref keyword, after which it reads each object that does not parse at its table offset a fixed number of bytes further on; a table pdfcpu rebuilds by scanning the file is not detected",
+	},
 }
 
 // profileInfo is the per-profile display data: the standard the profile is a
@@ -317,6 +350,14 @@ var profileInfos = map[string]profileInfo{
 			"of its repairs in its validation report and writes the rest to its log, so the notice list is " +
 			"partial. This is not a conformance check.",
 	},
+	ProfileSyntax: {
+		standard: "pdfcpu object parser (strict mode)",
+		scope: "A subset of syntax checks: every in-use object, including those in object streams, is read again " +
+			"with pdfcpu's strict parser on a separate parse of the file, and the object header at each entry's " +
+			"offset is compared with the entry. Stream data and lengths, content streams, what objects mean and a " +
+			"cross-reference table pdfcpu rebuilt by scanning the file are not examined, and offsets are those of " +
+			"whole objects. This is not a conformance check.",
+	},
 }
 
 // ProfileRules returns the registry rules of profile in registry order, with
@@ -339,8 +380,8 @@ func ProfileScope(profile string) string {
 }
 
 // ProfileStandard returns the display name of the standard profile is a subset
-// of (e.g. "PDF/UA-1"), or of the validator it runs for pdfcpu, or "" for an
-// unknown profile.
+// of (e.g. "PDF/UA-1"), or of the pdfcpu validator or parser it runs for the
+// pdfcpu and syntax profiles, or "" for an unknown profile.
 func ProfileStandard(profile string) string {
 	return profileInfos[profile].standard
 }
@@ -361,8 +402,8 @@ func ruleInfoOf(r rule) RuleInfo {
 // errors.Is(err, context.Canceled), and any other walk failure leaves each
 // structure rule not evaluated. The rules then run under doc.pdfMu; a rule
 // that panics or errors degrades to one info-severity problem rather than
-// failing the whole run. The pdfcpu profile runs validatePdfcpu instead,
-// without holding doc.pdfMu for the run.
+// failing the whole run. The pdfcpu and syntax profiles run validatePdfcpu
+// and validateSyntax instead, without holding doc.pdfMu for the run.
 func (ins *Inspector) Validate(tabID, profile string) (*ValidationResult, error) {
 	return ins.validate(tabID, profile, newStructureWalker)
 }
@@ -380,8 +421,11 @@ func (ins *Inspector) validate(tabID, profile string, newWalker func(*pdfcpu_mod
 	if err != nil {
 		return nil, err
 	}
-	if profile == ProfilePdfcpu {
+	switch profile {
+	case ProfilePdfcpu:
 		return validatePdfcpu(doc)
+	case ProfileSyntax:
+		return validateSyntax(doc)
 	}
 	// The walk takes pdfMu itself, so it runs before the run's hold.
 	var rep *StructureReport

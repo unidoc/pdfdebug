@@ -9,7 +9,7 @@ func TestDocs_ValidateGuideDocumentsThePdfcpuProfile(t *testing.T) {
 	doc := readRepoFile(t, "docs/cli/validate-and-diff.md")
 	low := strings.ToLower(doc)
 	for _, want := range []string{
-		"[--profile pdfa-1b|pdfua-1-structural|pdfcpu]",
+		"[--profile pdfa-1b|pdfua-1-structural|pdfcpu|syntax]",
 		"pdfcpu-validator",
 		"pdfcpu-notices",
 		"separate parse",

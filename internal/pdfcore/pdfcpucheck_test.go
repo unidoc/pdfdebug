@@ -87,7 +87,7 @@ func waitOrFail(t *testing.T, ch <-chan struct{}, d time.Duration, what string) 
 }
 
 func TestPdfcpuProfile_IsListedAfterTheStructuralProfiles(t *testing.T) {
-	want := []string{ProfilePDFA1B, ProfilePDFUA1Structural, "pdfcpu"}
+	want := []string{ProfilePDFA1B, ProfilePDFUA1Structural, "pdfcpu", "syntax"}
 	if ProfilePdfcpu != "pdfcpu" {
 		t.Errorf("ProfilePdfcpu = %q, want pdfcpu", ProfilePdfcpu)
 	}

@@ -233,6 +233,19 @@ describe('background pdfcpu check trigger', () => {
     expect(validateCallsFor(t.a)).toHaveLength(1);
   });
 
+  test('opening a document runs only the pdfcpu profile, never the object syntax check', async () => {
+    const t = ids();
+    await renderApp();
+    deliverOpen(t.a, t.pathA);
+    deliverOpen(t.b, t.pathB);
+    await waitFor(() => {
+      expect(validateCallsFor(t.a)).toHaveLength(1);
+      expect(validateCallsFor(t.b)).toHaveLength(1);
+    });
+    await flush();
+    expect(bindings.Validate.mock.calls.map((c) => c[1])).toEqual(['pdfcpu', 'pdfcpu']);
+  });
+
   test('a background tab gets its check too', async () => {
     const t = ids();
     await renderApp();

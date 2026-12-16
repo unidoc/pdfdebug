@@ -38,6 +38,19 @@ any of them can still fail PDF/UA, so a clean run is not a verdict; use
 veraPDF for that.
 `pdfdebug --help` lists the current rules of each profile.
 
+### Find objects that fail to parse
+
+```
+pdfdebug validate --profile syntax file.pdf
+```
+
+Every in-use object is read again with pdfcpu's strict parser. Each finding
+names the object and where it starts, for example a dictionary whose missing
+value leaves a `[` where a key should be under `object-syntax`, an object pdfcpu cannot read at all under
+`object-unreadable`, or an entry that points at another object's header under
+`object-header`. See [`validate`](cli/validate-and-diff.md#validate) for the
+rules and for how the offsets differ from `qpdf --check`'s.
+
 ### Compare two versions of a file
 
 ```
@@ -146,7 +159,7 @@ synopsis on its reference page shows which of them it takes.
 - `--name NAME` - for `dump embedded`, extract the named file's bytes to stdout.
 - `--export-cms FILE` / `--export-certs DIR` - for `dump signatures`, write the CMS or the chain certificates to files.
 - `--field NAME` - for `dump signatures`, pick the signature field to export.
-- `--profile` - for `validate`, select the profile: `pdfa-1b` (default), `pdfua-1-structural`, or `--profile pdfcpu` for pdfcpu's own relaxed validator on a separate parse (its notice list is partial; see [`validate`](cli/validate-and-diff.md#validate)).
+- `--profile` - for `validate`, select the profile: `pdfa-1b` (default), `pdfua-1-structural`, `--profile pdfcpu` for pdfcpu's own relaxed validator on a separate parse (its notice list is partial), or `--profile syntax` for every object re-read with pdfcpu's strict parser (see [`validate`](cli/validate-and-diff.md#validate)).
 - `--full` - for `diff`, include unchanged nodes in the output.
 - `--password[=VALUE]` - every command: the password of an encrypted file. `--password=VALUE` passes it inline (with a warning on stderr); a bare `--password` prompts on the terminal with echo off and never reads stdin. Without it, the empty password is tried. See [Passwords](cli/scripting.md#passwords).
 - `--help` / `-h` - show usage. Every command also accepts `--help`.

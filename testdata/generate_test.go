@@ -1276,6 +1276,100 @@ func invalidUTF8NamesPDFContent(variant string) []byte {
 	}, "")
 }
 
+// objectSyntaxClassicPDF builds a one-page file with a classic xref table:
+// catalog 1, pages 2, page 3 whose /Annots lists every object from 5 up,
+// empty content stream 4, then bodies as objects 5, 6, ... written between
+// "N 0 obj\n" and "\nendobj\n" as given. xrefFault damages the
+// cross-reference data: "header-mismatch" points entry 5 at object 4's
+// header, "offset-zero" adds an in-use entry 5 with offset 0 and no object,
+// "shifted" inserts "%x\n" after the header line without moving the table
+// or startxref, so startxref lands 3 bytes short of the xref keyword.
+func objectSyntaxClassicPDF(bodies []string, xrefFault string) []byte {
+	var annots []string
+	for i := range bodies {
+		annots = append(annots, fmt.Sprintf("%d 0 R", 5+i))
+	}
+	if xrefFault == "offset-zero" {
+		annots = nil
+	}
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R /Annots [" + strings.Join(annots, " ") + "] >>",
+		"<< /Length 0 >>\nstream\n\nendstream",
+	}
+	objs = append(objs, bodies...)
+
+	const header = "%PDF-1.4\n"
+	var b strings.Builder
+	b.WriteString(header)
+	offsets := make([]int, len(objs))
+	for i, o := range objs {
+		offsets[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	size := len(objs) + 1
+	if xrefFault == "header-mismatch" {
+		offsets[4] = offsets[3]
+	}
+	if xrefFault == "offset-zero" {
+		offsets = append(offsets, 0)
+		size++
+	}
+	xrefOff := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", size)
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", size, xrefOff)
+	out := b.String()
+	if xrefFault == "shifted" {
+		out = header + "%x\n" + out[len(header):]
+	}
+	return []byte(out)
+}
+
+// objectSyntaxObjStmPDF builds a one-page file indexed by an uncompressed
+// cross-reference stream (object 7) whose uncompressed object stream 4 holds
+// object 5 "<< /A 1 >>" at index 0 and object 6 member6 at index 1.
+func objectSyntaxObjStmPDF(member6 string) []byte {
+	members := []string{"<< /A 1 >>", member6}
+	var head, body string
+	for i, m := range members {
+		head += fmt.Sprintf("%d %d ", 5+i, len(body))
+		body += m + "\n"
+	}
+	off := map[int]int{}
+	var b strings.Builder
+	b.WriteString("%PDF-1.5\n")
+	obj := func(n int, s string) {
+		off[n] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", n, s)
+	}
+	obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+	obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>")
+	obj(4, fmt.Sprintf("<< /Type /ObjStm /N %d /First %d /Length %d >>\nstream\n%s\nendstream", len(members), len(head), len(head+body), head+body))
+
+	// /W [1 4 2]: type, offset or object stream number, generation or index.
+	var rows []byte
+	row := func(typ byte, f2 uint32, f3 uint16) {
+		rows = append(rows, typ, byte(f2>>24), byte(f2>>16), byte(f2>>8), byte(f2), byte(f3>>8), byte(f3))
+	}
+	xrefOff := b.Len()
+	row(0, 0, 65535)
+	for n := 1; n <= 4; n++ {
+		row(1, uint32(off[n]), 0)
+	}
+	row(2, 4, 0)
+	row(2, 4, 1)
+	row(1, uint32(xrefOff), 0)
+	fmt.Fprintf(&b, "7 0 obj\n<< /Type /XRef /Size 8 /W [1 4 2] /Root 1 0 R /Length %d >>\nstream\n", len(rows))
+	b.Write(rows)
+	fmt.Fprintf(&b, "\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", xrefOff)
+	return []byte(b.String())
+}
+
 // TestGenerateFixtures creates test PDF files used by the test suite.
 // Run with: go test -run TestGenerateFixtures -v ./testdata/
 func TestGenerateFixtures(t *testing.T) {
@@ -1401,6 +1495,14 @@ func TestGenerateFixtures(t *testing.T) {
 	//
 	//	aes-256-r6-restricted.pdf (P -2108, /EncryptMetadata false): qpdf --encrypt --user-password=userpw --owner-password=ownerpw --bits=256 --cleartext-metadata --print=low --modify=form --extract=n -- content-stream.pdf encryption-summary/aes-256-r6-restricted.pdf
 	//	rc4-128-r3-restricted.pdf (P -2588): qpdf --allow-weak-crypto --encrypt --user-password=userpw --owner-password=ownerpw --bits=128 --use-aes=n --print=low --modify=annotate --extract=n --accessibility=n -- content-stream.pdf encryption-summary/rc4-128-r3-restricted.pdf
+	//
+	// testdata/encryption-xref-stream holds an AES-128 file indexed by a
+	// cross-reference stream whose /ID strings pdfcpu never decrypts. pdfcpu
+	// writes encrypted files with an xref table only, so it is built with
+	// qpdf, not regenerated here (qpdf 12.4.3, run in testdata/ after mkdir -p
+	// encryption-xref-stream):
+	//
+	//	aes-128-xref-stream.pdf: qpdf --encrypt --user-password= --owner-password=ownerpw --bits=128 --use-aes=y -- --object-streams=generate content-stream.pdf encryption-xref-stream/aes-128-xref-stream.pdf
 	const passwordPad = "\x28\xbf\x4e\x5e\x4e\x75\x8a\x41\x64\x00\x4e\x56\xff\xfa\x01\x08" +
 		"\x2e\x2e\x00\xb6\xd0\x68\x3e\x80\x2f\x0c\xa9\xfe\x64\x53\x69\x7a"
 	encryptionFixtures := []struct {
@@ -1634,6 +1736,59 @@ func TestGenerateFixtures(t *testing.T) {
 			if err != nil {
 				os.Remove(fx.name)
 				t.Fatalf("%s is not valid according to pdfcpu: %v", fx.name, err)
+			}
+			t.Logf("%s created: %d pages", fx.name, ctx.PageCount)
+		})
+	}
+
+	// Object syntax fixtures, in a subdirectory so the top-level testdata
+	// glob does not pick them up. Each holds objects pdfcpu reads only by
+	// skipping or replacing part of them, or cross-reference data it reads
+	// around, so each must parse without validation, as pdfdebug opens files.
+	annot := "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] >>"
+	syntaxFixtures := []struct {
+		name    string
+		content []byte
+	}{
+		{"object-syntax/missing-dict-value.pdf", objectSyntaxClassicPDF([]string{
+			"<< /Type /Annot /Subtype /Link /Rect /Border [0 0 0] >>",
+			"<< /Type /Annot /Subtype /Link /Dest /Border [0 0 0] /Rect [0 0 10 10] >>",
+			"<< /X 1 /Y >>",
+		}, "")},
+		{"object-syntax/duplicate-key.pdf", objectSyntaxClassicPDF([]string{
+			"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Rect [1 1 2 2] >>",
+		}, "")},
+		{"object-syntax/unterminated.pdf", objectSyntaxClassicPDF([]string{
+			"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10]",
+			"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10 >>",
+		}, "")},
+		{"object-syntax/null-objects.pdf", objectSyntaxClassicPDF([]string{"  ", "null", "@@@ ))) garbage"}, "")},
+		{"object-syntax/header-mismatch.pdf", objectSyntaxClassicPDF([]string{annot}, "header-mismatch")},
+		{"object-syntax/shifted-offsets.pdf", objectSyntaxClassicPDF(nil, "shifted")},
+		{"object-syntax/offset-zero-entry.pdf", objectSyntaxClassicPDF(nil, "offset-zero")},
+		{"object-syntax/objstm-broken-object.pdf", objectSyntaxObjStmPDF("<< /A 1")},
+		{"object-syntax/objstm-non-name-key.pdf", objectSyntaxObjStmPDF("<< /Rect /Border [0 0 0] >>")},
+	}
+	for _, fx := range syntaxFixtures {
+		t.Run(fx.name, func(t *testing.T) {
+			if _, err := os.Stat(fx.name); err == nil {
+				t.Skip(fx.name + " already exists")
+			}
+			if err := os.MkdirAll(filepath.Dir(fx.name), 0755); err != nil {
+				t.Fatalf("mkdir %s: %v", filepath.Dir(fx.name), err)
+			}
+			if err := os.WriteFile(fx.name, fx.content, 0644); err != nil {
+				t.Fatalf("failed to create %s: %v", fx.name, err)
+			}
+			f, err := os.Open(fx.name)
+			if err != nil {
+				t.Fatalf("open %s: %v", fx.name, err)
+			}
+			ctx, err := pdfcpu_api.ReadContext(context.Background(), f, pdfcpu_model.NewStatelessConfiguration())
+			f.Close()
+			if err != nil {
+				os.Remove(fx.name)
+				t.Fatalf("%s does not parse in pdfcpu: %v", fx.name, err)
 			}
 			t.Logf("%s created: %d pages", fx.name, ctx.PageCount)
 		})

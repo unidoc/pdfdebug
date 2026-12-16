@@ -39,6 +39,8 @@ const (
 	profilePDFUA = "pdfua-1-structural"
 	// profilePdfcpu runs pdfcpu's own relaxed validator on a separate parse.
 	profilePdfcpu = "pdfcpu"
+	// profileSyntax re-reads every object with pdfcpu's strict parser.
+	profileSyntax = "syntax"
 )
 
 // projectRoot walks up from the test directory to the main module's go.mod.
