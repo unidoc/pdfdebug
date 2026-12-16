@@ -59,6 +59,7 @@ func TestDocs_ValidateGuideDescribesTheSyntaxProfile(t *testing.T) {
 		"`object-unreadable` (error) is an object pdfcpu cannot parse at all",
 		"`object-syntax` (error) is an object pdfcpu reads only by skipping or replacing part of it",
 		"`object-header` (error) is an entry whose offset points at another object's header",
+		"pdfcpu repairs some faults without an error even in strict mode, and those are not reported",
 		"`object-null` (warning) is an object that reads as null with no parse error",
 		"`xref-entry` (warning) is cross-reference data pdfcpu reads around",
 		"The offset is where the object (`5 0 obj`) starts, as the cross-reference table gives it",

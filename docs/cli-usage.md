@@ -45,8 +45,8 @@ pdfdebug validate --profile syntax file.pdf
 ```
 
 Every in-use object is read again with pdfcpu's strict parser. Each finding
-names the object and where it starts, for example a dictionary with a missing
-value under `object-syntax`, an object pdfcpu cannot read at all under
+names the object and where it starts, for example a dictionary whose missing
+value leaves a `[` where a key should be under `object-syntax`, an object pdfcpu cannot read at all under
 `object-unreadable`, or an entry that points at another object's header under
 `object-header`. See [`validate`](cli/validate-and-diff.md#validate) for the
 rules and for how the offsets differ from `qpdf --check`'s.

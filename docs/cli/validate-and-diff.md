@@ -81,11 +81,13 @@ streams included, and compares the object header at each entry's offset with
 the entry. It has five rules. `object-unreadable` (error) is an object pdfcpu
 cannot parse at all, so pdfdebug shows it as null; a body holding only a
 comment is one. `object-syntax` (error) is an object pdfcpu reads only by
-skipping or replacing part of it, such as a dictionary key with no value, so
-the next `[` lands where a key should be, or a duplicate key; what pdfdebug
-shows for it differs from what the file says. `object-header` (error) is an
-entry whose offset points at another object's header, so pdfcpu shows that
-object under the entry's number. `object-null` (warning) is an object that
+skipping or replacing part of it, such as a key that is not a name (a missing
+value, so the next `[` lands where a key should be) or a duplicate key; what
+pdfdebug shows for it differs from what the file says. pdfcpu repairs some
+faults without an error even in strict mode, and those are not reported: a key
+followed by a line break and no value, a last key with no value, and unknown
+tokens such as `foo` or `<zz>`. `qpdf --check` reports them. `object-header`
+(error) is an entry whose offset points at another object's header. `object-null` (warning) is an object that
 reads as null with no parse error: an empty body, `null`, or tokens pdfcpu
 reads as null. `xref-entry` (warning) is cross-reference data pdfcpu reads
 around: an in-use entry with offset 0, which it skips or reads as null, and a

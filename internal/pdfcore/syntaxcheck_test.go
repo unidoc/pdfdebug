@@ -396,7 +396,7 @@ func TestSyntaxCheck_FaultFixturesTripTheirRule(t *testing.T) {
 						t.Errorf("object-null message = %q, want %q", p.Message, loc+syntaxNullSuffix)
 					}
 				case "object-header":
-					want := loc + ": the object header there names 4 0, so pdfcpu shows object 4 0 as 5 0"
+					want := loc + ": the object header there names 4 0"
 					if p.Message != want {
 						t.Errorf("object-header message = %q, want %q", p.Message, want)
 					}
@@ -520,7 +520,7 @@ func TestSyntaxCheck_HeaderNamingAnotherObjectIsObjectHeaderOnly(t *testing.T) {
 	if len(res.Problems) != 1 {
 		t.Fatalf("problems = %+v, want one", res.Problems)
 	}
-	want := fmt.Sprintf("object 5 0 at offset %d: the object header there names 4 0, so pdfcpu shows object 4 0 as 5 0", off4)
+	want := fmt.Sprintf("object 5 0 at offset %d: the object header there names 4 0", off4)
 	if p := res.Problems[0]; p.RuleID != "object-header" || p.ObjRef != "5 0 R" || p.Message != want {
 		t.Errorf("problem = %+v, want object-header on 5 0 R with %q", p, want)
 	}
@@ -1069,5 +1069,68 @@ func TestSyntaxCheck_OffsetZeroXrefStreamEntryIsReported(t *testing.T) {
 	}
 	if want := "object 4: in-use xref stream entry has offset 0; pdfcpu reads it as null"; res.Problems[0].Message != want {
 		t.Errorf("message = %q, want %q", res.Problems[0].Message, want)
+	}
+}
+
+// incrementalPDF writes objects 1-5 with obj5 as object 5, then an
+// incremental update that rewrites object 5 as newObj5. The last startxref is
+// 7 bytes past the update's xref keyword, so pdfcpu rebuilds the table by
+// scanning the file and also parses the first copy of object 5.
+func incrementalPDF(obj5, newObj5 string) []byte {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R /X 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>", "<< /Producer (t) >>", obj5}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := writeObjects(&b, objs)
+	x1 := b.Len()
+	b.WriteString("xref\n0 6\n0000000000 65535 f \n")
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", x1)
+	o5 := b.Len()
+	fmt.Fprintf(&b, "5 0 obj\n%s\nendobj\n", newObj5)
+	x2 := b.Len()
+	fmt.Fprintf(&b, "xref\n0 1\n0000000000 65535 f \n5 1\n%010d 00000 n \n", o5)
+	fmt.Fprintf(&b, "trailer\n<< /Size 6 /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n", x1, x2+7)
+	return b.Bytes()
+}
+
+// A parse notice pdfcpu records for an older, broken copy of an object does
+// not mark the copy in use; a broken copy in use is still reported.
+func TestSyntaxCheck_BrokenOlderCopyOfAnObjectIsNotReported(t *testing.T) {
+	res := validateSyntaxBytes(t, "syntax-older-copy-broken", incrementalPDF("<< /A [1] [2] /B 1 >>", "<< /A 1 >>"))
+	assertSyntaxRulesEvaluated(t, res)
+	if len(res.Problems) != 0 {
+		t.Fatalf("problems = %+v, want none for a healthy copy in use", res.Problems)
+	}
+
+	res = validateSyntaxBytes(t, "syntax-newer-copy-broken", incrementalPDF("<< /A 1 >>", "<< /A [1] [2] /C 1 >>"))
+	assertSyntaxRulesEvaluated(t, res)
+	if len(res.Problems) != 1 || res.Problems[0].RuleID != "object-syntax" || res.Problems[0].ObjRef != "5 0 R" {
+		t.Fatalf("problems = %+v, want one object-syntax on 5 0 R", res.Problems)
+	}
+}
+
+// Faults pdfcpu's parser repairs without an error even in strict mode give
+// no finding; the rule text and the docs list them as not detected.
+func TestSyntaxCheck_FaultsPdfcpuRepairsSilentlyAreNotReported(t *testing.T) {
+	for name, dict := range map[string]string{
+		"key then line break with no value": "<< /Type /Font\n/Name\n/BaseFont /Helvetica\n>>",
+		"last key with no value":            "<< /Type /Font /BaseFont /Helvetica /Name\n>>",
+		"unknown tokens":                    "<< /Type /Font /A foo /B <zz> /C [1 foo 2] >>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pdf := rawPDF(
+				rawObj{1, "<< /Type /Catalog /Pages 2 0 R /X 4 0 R >>"},
+				rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+				rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+				rawObj{4, dict},
+			)
+			res := validateSyntaxBytes(t, "syntax-silent-repair", pdf)
+			assertSyntaxRulesEvaluated(t, res)
+			if len(res.Problems) != 0 {
+				t.Fatalf("problems = %+v, want none: pdfcpu repairs this without an error", res.Problems)
+			}
+		})
 	}
 }

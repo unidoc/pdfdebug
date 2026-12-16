@@ -299,7 +299,7 @@ var ruleRegistry = []rule{
 	{
 		id: "object-syntax", profile: ProfileSyntax, severity: "error",
 		specRef: "ISO 32000-1:2008, 7.3.7",
-		checks:  "every in-use object, in an object stream or not, that pdfcpu's relaxed parser reads only by skipping or replacing part of it: a dictionary key that is not a name, a duplicate key, or anything else pdfcpu's strict parser rejects; what pdfdebug shows differs from what was written",
+		checks:  "every in-use object, in an object stream or not, that pdfcpu's relaxed parser reads only by skipping or replacing part of it: a dictionary key that is not a name, a duplicate key, or anything else pdfcpu's strict parser rejects; what pdfdebug shows differs from what was written. Faults pdfcpu repairs without an error even in strict mode are not detected: a key followed by a line break and no value, a last key with no value, and unknown tokens such as foo or <zz>",
 	},
 	{
 		id: "object-header", profile: ProfileSyntax, severity: "error",

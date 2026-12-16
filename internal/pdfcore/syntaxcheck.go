@@ -289,7 +289,10 @@ func (w *syntaxWalk) object(objNr, gen int, entry *pdfcpu_model.XRefTableEntry, 
 		loc = fmt.Sprintf("object %d %d at offset %d", objNr, gen, used)
 	}
 
+	// A parse notice can come from an older copy of the object that a
+	// rebuilt table still saw, so it only counts where no strict re-read ran.
 	notice, noticed := parseNotice[objNr]
+	noticed = noticed && !strict
 	switch {
 	case entry.Object == nil && strictErr != nil:
 		w.unreadable(objNr, gen, loc, strictErr)
@@ -311,7 +314,7 @@ func (w *syntaxWalk) object(objNr, gen int, entry *pdfcpu_model.XRefTableEntry, 
 	hdrNr, hdrGen, ok := w.header(used)
 	if ok && (hdrNr != objNr || hdrGen != gen) {
 		w.add("object-header", syntaxHit(objNr, gen, fmt.Sprintf(
-			"%s: the object header there names %d %d, so pdfcpu shows object %d %d as %d %d", loc, hdrNr, hdrGen, hdrNr, hdrGen, objNr, gen)))
+			"%s: the object header there names %d %d", loc, hdrNr, hdrGen)))
 	}
 }
 
