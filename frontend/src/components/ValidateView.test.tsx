@@ -482,7 +482,7 @@ describe('ValidateView scope and rules checked', () => {
     expect(screen.queryByTestId('validate-rules')).toBeNull();
   });
 
-  test('profile options keep their values and labels, pdfcpu validator last', () => {
+  test('profile options keep their values and labels, object syntax after pdfcpu validator', () => {
     render(<ValidateView tabId="tab-1" active onNavigate={vi.fn()} />);
 
     const select = screen.getByTestId('validate-profile') as HTMLSelectElement;
@@ -491,6 +491,7 @@ describe('ValidateView scope and rules checked', () => {
       { value: 'pdfa-1b', label: 'PDF/A-1b (structural subset)' },
       { value: 'pdfua-1-structural', label: 'PDF/UA-1 (structural subset)' },
       { value: 'pdfcpu', label: 'pdfcpu validator' },
+      { value: 'syntax', label: 'Object syntax (pdfcpu parser)' },
     ]);
   });
 

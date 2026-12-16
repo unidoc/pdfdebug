@@ -42,14 +42,19 @@ The three command families use different contracts.
   element through `/StructParent` and the ParentTree). Under
   `pdfcpu` the error rule is `pdfcpu-validator` (pdfcpu rejects the file, or
   the check could not run);
-  `pdfcpu-notices` reports warnings. Under `pdfa-1b` an encrypted file that
+  `pdfcpu-notices` reports warnings. Under `syntax` the error rules are
+  `object-unreadable` (an object pdfcpu cannot parse), `object-syntax` (an
+  object pdfcpu reads only by skipping or replacing part of it) and
+  `object-header` (an entry whose offset points at another object's header),
+  and one of them not evaluated also exits 1; `object-null` and `xref-entry`
+  report warnings. Under `pdfa-1b` an encrypted file that
   does not open, because it needs a password or uses an unsupported security
   handler, is reported as one `no-encryption` error and also exits 1; a file
   opened with `--password` runs the profile and fails the same rule.
 - 2 - operational or usage error: a missing file, an unknown profile, an
   unknown flag, the wrong number of files, a flag after the file, a wrong
   password under any profile, or an encrypted file that does not open under
-  `pdfua-1-structural` or `pdfcpu`, or, under `pdfcpu`, a file that changed on
+  `pdfua-1-structural`, `pdfcpu` or `syntax`, or, under `pdfcpu` or `syntax`, a file that changed on
   disk or was locked between the open and the check.
 
 The other `pdfua-1-structural` rules report warnings, which exit 0: the
@@ -148,8 +153,8 @@ prints as `Rectangle#c2` and a space inside such a name as `#20`. To read a
 name back, take each `#` followed by two hex digits as the one byte they name
 and any other `#` as a literal `#`. This holds for `--json`, plain text and the
 app alike, for dictionary keys and name values. A name value in
-`dump object` or `dump tree` is `/Val#ff`. pdfcpu validator messages
-(`validate --profile pdfcpu`) show a byte that is not valid UTF-8 as `#xx` and
+`dump object` or `dump tree` is `/Val#ff`. pdfcpu validator and parser
+messages (`validate --profile pdfcpu` and `--profile syntax`) show a byte that is not valid UTF-8 as `#xx` and
 leave the rest of the text as pdfcpu wrote it. In a node id (`dump tree
 --json`), a `:` inside a key is also written `#3a`, so the catalog key `/a:b`
 has the id `dict:root:a#3ab`. `dump stream --xobject` takes the name as

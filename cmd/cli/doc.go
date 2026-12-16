@@ -5,8 +5,9 @@
 // source, reverserefs, xref, objects, pages, structure, images, bytes, embedded,
 // metadata, encryption (dump encryption: the /Encrypt dictionary, the decoded
 // permissions and which password opened the file), and signatures, plus the top-level `validate` command (per profile,
-// a named subset of structural PDF/A-1b or PDF/UA-1 checks, or pdfcpu's own
-// validator run on a separate parse of the file).
+// a named subset of structural PDF/A-1b or PDF/UA-1 checks, pdfcpu's own
+// validator run on a separate parse of the file, or every object re-read with
+// pdfcpu's strict parser on a separate parse).
 //
 // Output is human-readable PLAIN TEXT on stdout by default; pass --json to emit
 // structured JSON instead. The plain-text form is for reading and is NOT a

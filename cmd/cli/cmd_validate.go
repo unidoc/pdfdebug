@@ -30,7 +30,7 @@ func runValidate(args []string) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	addPasswordFlag(fs, args)
-	profileFlag := fs.String("profile", pdfcore.ProfilePDFA1B, "Rule profile: pdfa-1b (default), pdfua-1-structural or pdfcpu")
+	profileFlag := fs.String("profile", pdfcore.ProfilePDFA1B, "Rule profile: pdfa-1b (default), pdfua-1-structural, pdfcpu or syntax")
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	if err := fs.Parse(args); err != nil {
@@ -142,7 +142,8 @@ var severityOrder = []string{"error", "warning", "info"}
 
 // profileRuleLines returns one help line per profile naming the rules it
 // checks and the standard it is a structural subset of, built from the
-// registry. The pdfcpu profile's line says it runs pdfcpu's validator instead.
+// registry. The pdfcpu and syntax profiles' lines say they run pdfcpu's
+// validator or its strict parser instead.
 func profileRuleLines() []string {
 	lines := make([]string, 0, len(pdfcore.ValidProfiles))
 	for _, profile := range pdfcore.ValidProfiles {
@@ -152,8 +153,11 @@ func profileRuleLines() []string {
 			ids = append(ids, r.RuleID)
 		}
 		what := fmt.Sprintf("a structural subset of %[1]s, not a %[1]s conformance check", pdfcore.ProfileStandard(profile))
-		if profile == pdfcore.ProfilePdfcpu {
+		switch profile {
+		case pdfcore.ProfilePdfcpu:
 			what = "pdfcpu's own relaxed validator on a separate parse, not a conformance check"
+		case pdfcore.ProfileSyntax:
+			what = "every in-use object re-read with pdfcpu's strict parser on a separate parse, not a conformance check"
 		}
 		lines = append(lines, fmt.Sprintf("  %s checks %d %s: %s (%s)",
 			profile, len(rules), plural(len(rules), "rule"), strings.Join(ids, ", "), what))

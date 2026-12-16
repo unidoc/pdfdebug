@@ -48,6 +48,7 @@ func jsonRuns() []jsonRun {
 		{"validate", []string{"validate", "--json", f}, false, 1},
 		{"validate", []string{"validate", "--json", "--profile", "pdfua-1-structural", f}, false, 0},
 		{"validate", []string{"validate", "--json", "--profile", "pdfcpu", f}, false, 1},
+		{"validate", []string{"validate", "--json", "--profile", "syntax", f}, false, 0},
 		{"diff", []string{"diff", "--json", "--full", f, g}, false, 1},
 	}
 }

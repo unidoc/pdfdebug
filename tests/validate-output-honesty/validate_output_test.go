@@ -519,3 +519,36 @@ func TestValidateHelp_PdfcpuLineIsNotAStructuralSubset(t *testing.T) {
 		})
 	}
 }
+
+// The syntax profile's help line names its rules, says it re-reads objects
+// with pdfcpu's strict parser, and does not call the profile a structural
+// subset of a standard.
+func TestValidateHelp_SyntaxLineIsNotAStructuralSubset(t *testing.T) {
+	rules := runJSON(t, profileSyntax, fixture(t, "minimal.pdf"), 0).Rules
+	want := fmt.Sprintf("%s checks %d rules: %s", profileSyntax, len(rules), strings.Join(ruleIDs(rules), ", "))
+	for _, args := range [][]string{{"--help"}, {"validate", "--help"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stdout, stderr, _ := runCLI(t, args...)
+			help := stdout + stderr
+			line := ""
+			for l := range strings.SplitSeq(help, "\n") {
+				if strings.Contains(l, want) {
+					line = l
+					break
+				}
+			}
+			if len(rules) == 0 || line == "" {
+				t.Fatalf("help must list syntax rules as %q:\n%s", want, help)
+			}
+			if strings.Contains(line, "structural subset of") {
+				t.Errorf("syntax help line must not say structural subset: %q", line)
+			}
+			if !strings.Contains(line, "strict parser") {
+				t.Errorf("syntax help line must say it uses pdfcpu's strict parser: %q", line)
+			}
+			if !strings.Contains(line, "not a conformance check") {
+				t.Errorf("syntax help line must say it is not a conformance check: %q", line)
+			}
+		})
+	}
+}

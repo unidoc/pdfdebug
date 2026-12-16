@@ -1,8 +1,9 @@
 /**
  * @file Validate view -- document-level panel for a named subset of structural
  * checks. A "Run checks" action with a profile selector runs the bounded
- * PDF/A-1b or PDF/UA-1-structural rule set, or pdfcpu's own validator on a
- * separate parse. A Validate run request for the shown tab (the pdfcpu
+ * PDF/A-1b or PDF/UA-1-structural rule set, pdfcpu's own validator on a
+ * separate parse, or the object syntax check (every object re-read with
+ * pdfcpu's strict parser on a separate parse). A Validate run request for the shown tab (the pdfcpu
  * banner's Details) selects its profile and runs it. Each result shows either a clean
  * sentence naming the rule count or the problems grouped by severity, then a
  * collapsible section with the profile's scope sentence and the rules checked
@@ -82,7 +83,11 @@ const PROFILES: { value: string; label: string }[] = [
   { value: 'pdfa-1b', label: 'PDF/A-1b (structural subset)' },
   { value: 'pdfua-1-structural', label: 'PDF/UA-1 (structural subset)' },
   { value: 'pdfcpu', label: 'pdfcpu validator' },
+  { value: 'syntax', label: 'Object syntax (pdfcpu parser)' },
 ];
+
+/** Profiles that are not a structural subset of a standard. */
+const NON_SUBSET_PROFILES = ['pdfcpu', 'syntax'];
 
 /** Severity groups in display order, each with its stable testid. */
 const SEVERITY_GROUPS: { severity: string; testid: string; label: string }[] = [
@@ -390,7 +395,7 @@ export function ValidateView({
           <div className="text-text-muted text-sm" data-testid="validate-empty">
             None of the {result.rules.length} rule
             {result.rules.length === 1 ? '' : 's'} checked found a problem
-            {result.profile === 'pdfcpu' ? '' : ' (structural subset only)'}
+            {NON_SUBSET_PROFILES.includes(result.profile) ? '' : ' (structural subset only)'}
           </div>
         )}
 

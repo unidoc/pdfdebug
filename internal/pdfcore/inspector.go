@@ -59,6 +59,11 @@ import (
 //     pdfMu is taken under the pdfcpuCheck mutex alone. Nothing takes the
 //     pdfcpuCheck mutex or waits on the semaphore while holding pdfMu.
 //
+//   - The syntaxCheck cache mutex follows the same order: it is taken BEFORE
+//     the pdfcpu check semaphore and held for the whole check, which parses
+//     and walks a separate copy of the file and never takes pdfMu. Nothing
+//     takes the syntaxCheck mutex while holding pdfMu.
+//
 //   - plainTextMu is DISJOINT from pdfMu; the plaintext path does not call
 //     into pdfcpu inside its critical section.
 //
@@ -119,6 +124,10 @@ type DocumentState struct {
 	// parse of the file without pdfMu (see validatePdfcpu). A failed run is
 	// not cached.
 	pdfcpuCheck lazyCache[*ValidationResult]
+	// syntaxCheck caches the syntax profile's result, built on a separate
+	// parse of the file without pdfMu (see validateSyntax). A failed run is
+	// not cached.
+	syntaxCheck lazyCache[*ValidationResult]
 
 	// xrefTableCache caches the per-tab GetXRefTable result. Lazy on first
 	// call; invalidated implicitly when the DocumentState pointer is replaced
