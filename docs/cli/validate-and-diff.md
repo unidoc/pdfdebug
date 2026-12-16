@@ -85,8 +85,8 @@ skipping or replacing part of it, such as a key that is not a name (a missing
 value, so the next `[` lands where a key should be) or a duplicate key; what
 pdfdebug shows for it differs from what the file says. pdfcpu repairs some
 faults without an error even in strict mode, and those are not reported: a key
-followed by a line break and no value, a last key with no value, and unknown
-tokens such as `foo` or `<zz>`. `qpdf --check` reports them. `object-header`
+followed by a line break and no value, and unknown tokens such as `foo` or
+`<zz>` used as values. `qpdf --check` reports them. `object-header`
 (error) is an entry whose offset points at another object's header. `object-null` (warning) is an object that
 reads as null with no parse error: an empty body, `null`, or tokens pdfcpu
 reads as null. `xref-entry` (warning) is cross-reference data pdfcpu reads

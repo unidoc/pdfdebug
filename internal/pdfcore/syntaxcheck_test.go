@@ -1116,8 +1116,8 @@ func TestSyntaxCheck_BrokenOlderCopyOfAnObjectIsNotReported(t *testing.T) {
 func TestSyntaxCheck_FaultsPdfcpuRepairsSilentlyAreNotReported(t *testing.T) {
 	for name, dict := range map[string]string{
 		"key then line break with no value": "<< /Type /Font\n/Name\n/BaseFont /Helvetica\n>>",
-		"last key with no value":            "<< /Type /Font /BaseFont /Helvetica /Name\n>>",
-		"unknown tokens":                    "<< /Type /Font /A foo /B <zz> /C [1 foo 2] >>",
+		"last key then line break":          "<< /Type /Font /BaseFont /Helvetica /Name\n>>",
+		"unknown tokens used as values":     "<< /Type /Font /A foo /B <zz> /C [1 foo 2] >>",
 	} {
 		t.Run(name, func(t *testing.T) {
 			pdf := rawPDF(
