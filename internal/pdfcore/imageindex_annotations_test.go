@@ -1087,6 +1087,29 @@ func TestImageIndexStopInsideAStateDictionaryReadsNoFurtherState(t *testing.T) {
 	}
 }
 
+func TestImageIndexAnnotationSubtypeAndStateAreCapped(t *testing.T) {
+	sub, state := strings.Repeat("S", 5000), strings.Repeat("A", 5000)
+	ins, _ := openUnvalidated(t, rawPDF(
+		rawObj{1, rawCatalog},
+		rawObj{2, imgPages("", 3)},
+		rawObj{3, annotPage("", "7 0 R 17 0 R")},
+		rawObj{7, fmt.Sprintf("<< /Type /Annot /Subtype /%s /Rect [0 0 10 10] /AP << /N 10 0 R >> >>", sub)},
+		rawObj{17, fmt.Sprintf("<< /Type /Annot /Subtype /%s /Rect [0 0 10 10] /AP << /N 10 0 R >> >>", sub)},
+		rawObj{10, fmt.Sprintf("<< /%s 8 0 R >>", state)},
+		rawObj{8, formXObj("/Im 9 0 R")},
+		rawObj{9, grayImg("")},
+	))
+	e := annotatedEntryFor(t, annotatedIndex(t, ins, "raw"), 9)
+	if len(e.Annotations) != 2 {
+		t.Fatalf("annotations %d, want the two annotations", len(e.Annotations))
+	}
+	for _, o := range e.Annotations {
+		if o.Subtype != sub[:maxFieldNameBytes]+"..." || o.State != state[:maxFieldNameBytes]+"..." {
+			t.Errorf("owner %d subtype %d bytes, state %d bytes; want each cut to %d bytes then ...", o.ObjNum, len(o.Subtype), len(o.State), maxFieldNameBytes)
+		}
+	}
+}
+
 func TestImageIndexAnnotationFieldNameIsCappedAtAUTF8Boundary(t *testing.T) {
 	long := strings.Repeat("p", 3000)
 	// "x" then 1,000 U+00E9 as UTF-16BE: byte 1024 of the UTF-8 text falls

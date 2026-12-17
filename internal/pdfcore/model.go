@@ -211,8 +211,8 @@ type ImageAnnotationRef struct {
 	Gen int `json:"gen"`
 	// NodeID is the annotation's tree node id; "" for a direct dictionary.
 	NodeID string `json:"nodeId"`
-	// Subtype is the annotation's /Subtype name (Widget, Stamp, ...); "" when
-	// absent or not a name.
+	// Subtype is the annotation's /Subtype name (Widget, Stamp, ...), cut to
+	// 1024 bytes and ending in "..." when longer; "" when absent or not a name.
 	Subtype string `json:"subtype"`
 	// FieldName is the fully qualified field name of a widget, the /T of the
 	// widget and of each /Parent joined with ".", cut to 1024 bytes and ending
@@ -221,8 +221,9 @@ type ImageAnnotationRef struct {
 	FieldName string `json:"fieldName"`
 	// Appearance is the /AP entry the image is reached from: N, R or D.
 	Appearance string `json:"appearance"`
-	// State is the appearance-state key when the entry is a state dictionary;
-	// "" when the entry is the appearance stream itself.
+	// State is the appearance-state key when the entry is a state dictionary,
+	// cut to 1024 bytes and ending in "..." when longer; "" when the entry is
+	// the appearance stream itself.
 	State string `json:"state"`
 	// PageNum is the 1-based number of the page whose /Annots lists the
 	// annotation.

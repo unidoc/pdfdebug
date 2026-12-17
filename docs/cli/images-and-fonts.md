@@ -33,7 +33,7 @@ annotation, appearance and state on one page, printed as
 `7 0 R Widget Signature1 /N p1` or `12 0 R Widget Group.Check /N/Off p2`. The
 field name is the widget's fully qualified name, its `/T` and each `/Parent`'s
 joined with `.`, cut to 1,024 bytes and ending in `...` when longer; other
-subtypes have none. A direct annotation dictionary
+subtypes have none. The subtype and the state are cut the same way. A direct annotation dictionary
 prints `direct` for the reference. The plain cell is cut at 120 bytes: owners
 that do not fit become `, ...`, and a first owner longer than that is cut and
 ends in `...`; `--json` keeps every listed owner whole. `--json` adds `annotationCount` and

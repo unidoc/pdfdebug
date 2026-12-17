@@ -328,6 +328,7 @@ type imageWalker struct {
 	widgetNames map[uintptr]string
 	partNames   map[uintptr]fieldText
 	names       map[string]string
+	ownerNames  map[string]string
 	// skipAnnotations turns the annotation walk off; a field for tests.
 	skipAnnotations bool
 }
@@ -346,6 +347,7 @@ func newImageWalker(ctx *pdfcpu_model.Context) *imageWalker {
 		widgetNames: map[uintptr]string{},
 		partNames:   map[uintptr]fieldText{},
 		names:       map[string]string{},
+		ownerNames:  map[string]string{},
 	}
 }
 
@@ -975,7 +977,7 @@ func (w *imageWalker) walkAppearances(d pdfcpu_types.Dict, a *annotWalk) {
 		return
 	}
 	subtype := nameOf(ownEntry(d, "Subtype"))
-	a.owner.Subtype = w.nameText(subtype)
+	a.owner.Subtype = w.ownerName(subtype)
 	if subtype == "Widget" {
 		a.owner.FieldName = w.fieldName(d, a.ref)
 	}
@@ -995,7 +997,7 @@ func (w *imageWalker) walkAppearances(d pdfcpu_types.Dict, a *annotWalk) {
 				if !w.chargeAppearance(a) {
 					return
 				}
-				state := w.nameText(key)
+				state := w.ownerName(key)
 				sd, isStream := w.resolveAppearanceValue(v[key], func() string { return "/AP /" + entry + " /" + state }, a).(pdfcpu_types.StreamDict)
 				if ref, ok := v[key].(pdfcpu_types.IndirectRef); ok && isStream {
 					w.walkAppearance(ref, sd, entry, state, a)
@@ -1031,6 +1033,18 @@ func (w *imageWalker) budgetLeft(a *annotWalk) bool {
 		return false
 	}
 	return true
+}
+
+// ownerName returns nameText(name) cut to maxFieldNameBytes, ending in "..."
+// when longer, for the subtype and state of an annotation owner, converted
+// once per distinct name so every owner shares one string.
+func (w *imageWalker) ownerName(name string) string {
+	if t, ok := w.ownerNames[name]; ok {
+		return t
+	}
+	t := clipFieldName(w.nameText(name)).s
+	w.ownerNames[name] = t
+	return t
 }
 
 // nameText returns nameText(name), converted once per distinct name.
