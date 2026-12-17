@@ -26,7 +26,8 @@ of appearance states. A page counts once however many routes reach the image
 on it. Content streams are not read, so an image is not checked against `Do`
 operators. Inline images (`BI`/`ID`/`EI`) are not listed. No image is decoded.
 
-ANNOTS is `-` for an image no annotation draws, and otherwise
+ANNOTS is the last column, after ERROR, so a long owner list pads no other
+cell. It is `-` for an image no annotation draws, and otherwise
 `<count>: <owner>, <owner>`, capped at 16 owners with `, ...`. One owner is one
 annotation, appearance and state on one page, printed as
 `<ref> <Subtype> [<field name>] /<appearance>[/<state>] p<page>`, for example

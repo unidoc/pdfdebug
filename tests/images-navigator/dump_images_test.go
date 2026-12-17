@@ -338,7 +338,7 @@ func TestImageXObjectFixtureIsListed(t *testing.T) {
 
 func TestPlainTextTable(t *testing.T) {
 	stdout := dumpImagesPlain(t, writeFixture(t, "order.pdf", orderPDF()))
-	widths := []int{5, 4, 3, 10, 7, 5, 3, 5, 6}
+	widths := []int{5, 4, 3, 10, 7, 5, 3, 5, 5}
 	row := func(cells ...string) string {
 		var b strings.Builder
 		for i, c := range cells {
@@ -350,7 +350,7 @@ func TestPlainTextTable(t *testing.T) {
 		}
 		return b.String() + "\n"
 	}
-	want := row("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ANNOTS", "ERROR") +
+	want := row("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ERROR", "ANNOTS") +
 		row("9 0 R", "2x2", "8", "DeviceGray", "-", "-", "4", "1: 1", "-", "-") +
 		row("7 0 R", "2x2", "8", "DeviceGray", "-", "-", "4", "1: 2", "-", "-") +
 		row("8 0 R", "2x2", "8", "DeviceGray", "-", "-", "4", "1: 2", "-", "-")

@@ -64,13 +64,14 @@ func writeImagesDump(stdout, stderr io.Writer, index []*pdfcore.ImageIndexEntry,
 }
 
 // printImagesPlain renders the image index as an aligned table, one row per
-// entry. ANNOTS lists the annotation uses the entry carries. NON-CONTRACTUAL;
+// entry. ANNOTS, the last column so a long owner list pads no other cell,
+// lists the annotation uses the entry carries. NON-CONTRACTUAL;
 // use --json to parse.
 func printImagesPlain(out io.Writer, index []*pdfcore.ImageIndexEntry) error {
-	t := newTable("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ANNOTS", "ERROR")
+	t := newTable("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ERROR", "ANNOTS")
 	for _, e := range index {
 		if e.NodeID == "" {
-			t.AddRow("-", "-", "-", "-", "-", "-", "-", "-", "-", dashIfEmpty(asciiSafe(e.Err)))
+			t.AddRow("-", "-", "-", "-", "-", "-", "-", "-", dashIfEmpty(asciiSafe(e.Err)), "-")
 			continue
 		}
 		pages := make([]string, len(e.FirstPages))
@@ -97,8 +98,8 @@ func printImagesPlain(out io.Writer, index []*pdfcore.ImageIndexEntry) error {
 			dashIfEmpty(strings.Join(imageFlags(e), ",")),
 			strconv.FormatInt(e.EstimatedBytes, 10),
 			pagesCell,
-			annotsCell(e),
 			dashIfEmpty(asciiSafe(errCell)),
+			annotsCell(e),
 		)
 	}
 	return t.Render(out)
