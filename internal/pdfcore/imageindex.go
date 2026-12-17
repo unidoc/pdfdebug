@@ -1078,10 +1078,8 @@ func (w *imageWalker) walkAppearance(ref pdfcpu_types.IndirectRef, sd pdfcpu_typ
 	low := math.MaxInt
 	rw, _ := w.walkForm(ref, sd, issueAppearance, prefix, page, 0, map[int]int{}, &low)
 	a.g.Incomplete = a.g.Incomplete || rw.incomplete
-	if !w.chargeUses(len(rw.issues), page) {
-		a.g.Incomplete = true
-		return
-	}
+	// Issues are kept per page range, which noteIssuePage charges, not per
+	// visit, so a memoised appearance met again costs no use for them.
 	for _, id := range rw.issues {
 		w.noteIssuePage(id, page)
 	}
@@ -1128,8 +1126,9 @@ func (w *imageWalker) fieldName(d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectR
 
 // qualifiedFieldName returns the fully qualified name of the field obj at
 // depth on a /Parent chain, the chain's height (the objects on it from obj
-// up), and whether the chain was cut: at a field already on chain or past
-// maxNodeIDDepth, keeping the parts read. The name of a field reached by
+// up), and whether the chain was cut: at a field already on chain, past
+// maxNodeIDDepth, or when the walk budget is spent, keeping the parts read.
+// Each field dictionary read costs one budget entry; a memo hit costs none. The name of a field reached by
 // reference whose chain was not cut is memoised with its height, and reused
 // only at a depth where the whole chain still fits under maxNodeIDDepth, so
 // a name does not depend on the order the walk meets its fields in.
@@ -1151,6 +1150,12 @@ func (w *imageWalker) qualifiedFieldName(obj pdfcpu_types.Object, depth int, cha
 	if depth > maxNodeIDDepth {
 		return fieldText{}, 0, true
 	}
+	// Each field read costs one budget entry; with none left the chain is cut
+	// here, and the walk stops at its next budget check.
+	if w.examined >= w.budget {
+		return fieldText{}, 0, true
+	}
+	w.examined++
 	d, ok := derefIn(w.ctx, obj).(pdfcpu_types.Dict)
 	if !ok {
 		return fieldText{}, 1, false

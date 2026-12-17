@@ -64,14 +64,13 @@ func writeImagesDump(stdout, stderr io.Writer, index []*pdfcore.ImageIndexEntry,
 }
 
 // printImagesPlain renders the image index as an aligned table, one row per
-// entry. ANNOTS, the last column so a long owner list pads no other cell,
-// lists the annotation uses the entry carries. NON-CONTRACTUAL;
+// entry. ANNOTS lists the annotation uses the entry carries. NON-CONTRACTUAL;
 // use --json to parse.
 func printImagesPlain(out io.Writer, index []*pdfcore.ImageIndexEntry) error {
-	t := newTable("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ERROR", "ANNOTS")
+	t := newTable("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ANNOTS", "ERROR")
 	for _, e := range index {
 		if e.NodeID == "" {
-			t.AddRow("-", "-", "-", "-", "-", "-", "-", "-", dashIfEmpty(asciiSafe(e.Err)), "-")
+			t.AddRow("-", "-", "-", "-", "-", "-", "-", "-", "-", dashIfEmpty(asciiSafe(e.Err)))
 			continue
 		}
 		pages := make([]string, len(e.FirstPages))
@@ -98,25 +97,44 @@ func printImagesPlain(out io.Writer, index []*pdfcore.ImageIndexEntry) error {
 			dashIfEmpty(strings.Join(imageFlags(e), ",")),
 			strconv.FormatInt(e.EstimatedBytes, 10),
 			pagesCell,
-			dashIfEmpty(asciiSafe(errCell)),
 			annotsCell(e),
+			dashIfEmpty(asciiSafe(errCell)),
 		)
 	}
 	return t.Render(out)
 }
 
+// maxAnnotsCellBytes caps the plain ANNOTS cell, which is not the last
+// column, so one long owner list does not pad every other row.
+const maxAnnotsCellBytes = 120
+
 // annotsCell renders the plain ANNOTS cell: "-" when the image has no
 // annotation use, else the count and the listed owners, with ", ..." when the
-// count is larger.
+// count is larger or the owners do not fit in maxAnnotsCellBytes. A first
+// owner that does not fit is cut and ends in "...". Owners are ASCII
+// (annotationOwnerText quotes other bytes), so a byte cut splits no character.
 func annotsCell(e *pdfcore.ImageIndexEntry) string {
 	if e.AnnotationCount == 0 {
 		return "-"
 	}
-	owners := make([]string, len(e.Annotations))
+	cell := fmt.Sprintf("%d: ", e.AnnotationCount)
 	for i, a := range e.Annotations {
-		owners[i] = annotationOwnerText(a)
+		o := annotationOwnerText(a)
+		if i > 0 {
+			o = ", " + o
+		}
+		tail := 0
+		if i < len(e.Annotations)-1 || e.AnnotationCount > len(e.Annotations) {
+			tail = len(", ...")
+		}
+		if len(cell)+len(o)+tail > maxAnnotsCellBytes {
+			if i == 0 {
+				return cell + o[:maxAnnotsCellBytes-len(cell)-len("...")] + "..."
+			}
+			return cell + ", ..."
+		}
+		cell += o
 	}
-	cell := fmt.Sprintf("%d: %s", e.AnnotationCount, strings.Join(owners, ", "))
 	if e.AnnotationCount > len(e.Annotations) {
 		cell += ", ..."
 	}

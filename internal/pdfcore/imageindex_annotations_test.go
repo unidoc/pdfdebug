@@ -1322,6 +1322,75 @@ func TestImageIndexAnnotationFieldNameDoesNotDependOnWalkOrder(t *testing.T) {
 	}
 }
 
+// deepFieldChainObjs returns ten widgets on page 3, objects 21 to 30, sharing
+// appearance 31 (image 40), each with /Parent 101 on a field chain 101 to 170
+// that reaches past maxNodeIDDepth, so no widget's chain is memoised.
+func deepFieldChainObjs() []rawObj {
+	objs := []rawObj{{1, rawCatalog}, {2, imgPages("", 3)}, {31, formXObj("/Im 40 0 R")}, {40, grayImg("")}}
+	var refs []string
+	for n := 21; n <= 30; n++ {
+		refs = append(refs, fmt.Sprintf("%d 0 R", n))
+		objs = append(objs, rawObj{n, fmt.Sprintf("<< /Type /Annot /Subtype /Widget /T (W%d) /Parent 101 0 R /Rect [0 0 10 10] /AP << /N 31 0 R >> >>", n)})
+	}
+	for n := 101; n <= 170; n++ {
+		parent := ""
+		if n < 170 {
+			parent = fmt.Sprintf(" /Parent %d 0 R", n+1)
+		}
+		objs = append(objs, rawObj{n, fmt.Sprintf("<< /T (P%d)%s >>", n, parent)})
+	}
+	return append(objs, rawObj{3, annotPage("", strings.Join(refs, " "))})
+}
+
+func TestImageIndexFieldNameParentReadsAreChargedToTheBudget(t *testing.T) {
+	_, doc := openUnvalidated(t, rawPDF(deepFieldChainObjs()...))
+	w := buildWithBudget(t, doc, maxImageWalkEntries)
+	// Per widget: its /Annots element, 64 parent reads, its appearance visit;
+	// then the stream's one /XObject entry once.
+	if want := 10*(1+maxNodeIDDepth+1) + 1; w.examined != want || w.stopped {
+		t.Errorf("examined %d, stopped %v; want %d and the walk finished", w.examined, w.stopped, want)
+	}
+}
+
+func TestImageIndexBudgetSpentOnFieldNamesStopsTheWalk(t *testing.T) {
+	ins, doc := openUnvalidated(t, rawPDF(deepFieldChainObjs()...))
+	w := buildWithBudget(t, doc, 100)
+	if !w.stopped || w.examined != 100 {
+		t.Fatalf("stopped %v after %d entries, want the walk stopped at the budget of 100", w.stopped, w.examined)
+	}
+	entries := annotatedIndex(t, ins, "raw")
+	last := entries[len(entries)-1]
+	if last.Err != "image walk stopped after 100 resource entries at page 1" {
+		t.Errorf("last row %q, want the budget stop row", last.Err)
+	}
+}
+
+func TestImageIndexSharedFailingAppearanceCostsOneUseForItsIssue(t *testing.T) {
+	ins, doc := openUnvalidated(t, rawPDF(
+		rawObj{1, rawCatalog},
+		rawObj{2, imgPages("", 3, 4)},
+		rawObj{3, annotPage("/ImP 6 0 R", "7 0 R 17 0 R 27 0 R")},
+		rawObj{4, imgPage("/ImQ 9 0 R")},
+		rawObj{6, grayImg("")},
+		rawObj{7, stampAnnot("<< /N 8 0 R >>")},
+		rawObj{17, stampAnnot("<< /N 8 0 R >>")},
+		rawObj{27, stampAnnot("<< /N 8 0 R >>")},
+		rawObj{8, imgStream("/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources 44 0 R", "q Q")},
+		rawObj{9, grayImg("")},
+		rawObj{44, "<< >>"},
+	))
+	damagedObject(t, doc, 44, errors.New("object stream damaged"), false)
+	// Image 6, the issue's one page range, image 9: three uses, however many
+	// annotations meet the failing appearance.
+	w := buildWithUseLimit(t, doc, 3)
+	if w.stopped || w.uses != 3 {
+		t.Fatalf("stopped %v with %d uses, want the walk finished at three uses", w.stopped, w.uses)
+	}
+	if got := annotatedObjNums(annotatedIndex(t, ins, "raw")); !reflect.DeepEqual(got, []int{6, 9, 0}) {
+		t.Errorf("entries %v, want images 6 and 9 and the appearance row", got)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Error-row labels and stops between annotation values.
 // ---------------------------------------------------------------------------

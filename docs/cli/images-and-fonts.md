@@ -26,8 +26,7 @@ of appearance states. A page counts once however many routes reach the image
 on it. Content streams are not read, so an image is not checked against `Do`
 operators. Inline images (`BI`/`ID`/`EI`) are not listed. No image is decoded.
 
-ANNOTS is the last column, after ERROR, so a long owner list pads no other
-cell. It is `-` for an image no annotation draws, and otherwise
+ANNOTS is `-` for an image no annotation draws, and otherwise
 `<count>: <owner>, <owner>`, capped at 16 owners with `, ...`. One owner is one
 annotation, appearance and state on one page, printed as
 `<ref> <Subtype> [<field name>] /<appearance>[/<state>] p<page>`, for example
@@ -35,7 +34,9 @@ annotation, appearance and state on one page, printed as
 field name is the widget's fully qualified name, its `/T` and each `/Parent`'s
 joined with `.`, cut to 1,024 bytes and ending in `...` when longer; other
 subtypes have none. A direct annotation dictionary
-prints `direct` for the reference. `--json` adds `annotationCount` and
+prints `direct` for the reference. The plain cell is cut at 120 bytes: owners
+that do not fit become `, ...`, and a first owner longer than that is cut and
+ends in `...`; `--json` keeps every listed owner whole. `--json` adds `annotationCount` and
 `annotations` to each entry, with `objNum`, `gen`, `nodeId`, `subtype`,
 `fieldName`, `appearance`, `state`, `pageNum` and `pageNodeId` per owner.
 
@@ -52,8 +53,9 @@ annotation, `/AP` value or appearance stream. A form reached both as an
 naming the pages that route affected. A Form XObject nested deeper than 32 is
 skipped along with the forms below it, with one row naming that form and its
 pages, and the walk carries on. Only the walk's budgets stop it: past 1,000,000
-resource entries (each `/Annots` element, each appearance stream visit and
-each entry of a state dictionary count as one) or 4,000,000 image uses the walk ends, and that row names the
+resource entries (each `/Annots` element, each appearance stream visit, each
+entry of a state dictionary and each `/Parent` field read for a widget's name
+count as one) or 4,000,000 image uses the walk ends, and that row names the
 pages left unwalked. An unreadable page tree also gets a row, naming the last
 page reached. A warning on a readable image, such as a rejected `/Decode`,
 shows in ERROR as `warning: ...`, after the image's error when it has one.

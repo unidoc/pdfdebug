@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,8 +49,8 @@ func TestImagesDumpPlainRows(t *testing.T) {
 			t.Errorf("row 2 missing %q: %q", want, lines[2])
 		}
 	}
-	if f := strings.Fields(lines[3]); !strings.HasPrefix(lines[3], "-") || !strings.Contains(lines[3], "image walk stopped") || f[len(f)-1] != "-" {
-		t.Errorf("error row %q, want - for the reference, the error, then - for ANNOTS", lines[3])
+	if !strings.HasPrefix(lines[3], "-") || !strings.HasSuffix(lines[3], "image walk stopped") {
+		t.Errorf("error row %q, want - for the reference and the error last", lines[3])
 	}
 }
 
@@ -153,21 +154,21 @@ func imagesIndexWithAnnotations(t *testing.T) []*pdfcore.ImageIndexEntry {
 	return index
 }
 
-// annotsCells returns the ANNOTS cell of each data row: the text from the
-// header's ANNOTS column start to the end of the line.
+// annotsCells returns the ANNOTS cell of each data row, cut at the header's
+// column starts.
 func annotsCells(t *testing.T, out string) []string {
 	t.Helper()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	start := strings.Index(lines[0], "ANNOTS")
-	if start < 0 || !strings.HasSuffix(lines[0], "ANNOTS") || start < strings.Index(lines[0], "ERROR") {
-		t.Fatalf("header %q, want ANNOTS as the last column, after ERROR", lines[0])
+	start, end := strings.Index(lines[0], "ANNOTS"), strings.Index(lines[0], "ERROR")
+	if start < 0 || end < start || start < strings.Index(lines[0], "PAGES") {
+		t.Fatalf("header %q, want an ANNOTS column between PAGES and ERROR", lines[0])
 	}
 	var cells []string
 	for _, l := range lines[1:] {
-		if len(l) < start {
-			t.Fatalf("row %q is shorter than the header's ANNOTS column", l)
+		if len(l) < end {
+			t.Fatalf("row %q is shorter than the header's ERROR column", l)
 		}
-		cells = append(cells, strings.TrimSpace(l[start:]))
+		cells = append(cells, strings.TrimSpace(l[start:end]))
 	}
 	return cells
 }
@@ -195,31 +196,57 @@ func TestImagesDumpPlainAnnotsColumn(t *testing.T) {
 	}
 }
 
-func TestImagesDumpPlainLongAnnotsCellPadsNoOtherRow(t *testing.T) {
+func TestImagesDumpPlainLongCellsPadNoOtherRow(t *testing.T) {
 	long := strings.Repeat("x", 1024)
+	owner := func(n int) pdfcore.ImageAnnotationRef {
+		return pdfcore.ImageAnnotationRef{ObjNum: n, NodeID: fmt.Sprintf("obj:0:%d", n), Subtype: "Widget", FieldName: long, Appearance: "N", PageNum: 1}
+	}
+	image := func(n int, owners ...pdfcore.ImageAnnotationRef) *pdfcore.ImageIndexEntry {
+		return &pdfcore.ImageIndexEntry{ObjNum: n, NodeID: fmt.Sprintf("obj:0:%d", n), Width: 1, Height: 1, BitsPerComponent: 8,
+			Filters: []string{}, FirstPage: 1, PageCount: 1, FirstPages: []int{1}, AnnotationCount: len(owners), Annotations: owners}
+	}
 	index := []*pdfcore.ImageIndexEntry{
-		{ObjNum: 9, NodeID: "obj:0:9", Width: 1, Height: 1, BitsPerComponent: 8, Filters: []string{},
-			FirstPage: 1, PageCount: 1, FirstPages: []int{1}, AnnotationCount: 1,
-			Annotations: []pdfcore.ImageAnnotationRef{{ObjNum: 7, NodeID: "obj:0:7", Subtype: "Widget", FieldName: long, Appearance: "N", PageNum: 1}}},
-		{ObjNum: 10, NodeID: "obj:0:10", Width: 1, Height: 1, BitsPerComponent: 8, Filters: []string{},
-			FirstPage: 1, PageCount: 1, FirstPages: []int{1}, Annotations: []pdfcore.ImageAnnotationRef{}},
-		{Err: "image walk stopped"},
+		image(9, owner(7)),
+		image(10, owner(11), owner(12)),
+		image(13),
+		{Err: "form could not be read: pages " + strings.Repeat("1, ", 2000) + "1", Annotations: []pdfcore.ImageAnnotationRef{}},
 	}
 	var out bytes.Buffer
 	if err := printImagesPlain(&out, index); err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("got %d lines, want header plus 3 rows:\n%s", len(lines), out.String())
+	cells := annotsCells(t, out.String())
+	want := []string{
+		"1: 7 0 R Widget " + long[:117-len("1: 7 0 R Widget ")] + "...",
+		"2: 11 0 R Widget " + long[:117-len("2: 11 0 R Widget ")] + "...",
+		"-",
+		"-",
 	}
-	if !strings.Contains(lines[1], long) {
-		t.Errorf("first row %q does not end in the long owner", lines[1])
-	}
-	for _, l := range []string{lines[0], lines[2], lines[3]} {
-		if len(l) > 200 {
-			t.Errorf("line of %d bytes is padded by the long ANNOTS cell: %q", len(l), l)
+	for i := range want {
+		if i >= len(cells) || cells[i] != want[i] {
+			t.Errorf("row %d ANNOTS %q, want %q", i+1, cells, want[i])
+			break
 		}
+	}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	for i, l := range lines[:len(lines)-1] {
+		if len(l) > 250 {
+			t.Errorf("line %d is %d bytes, padded by a long cell: %q", i+1, len(l), l)
+		}
+	}
+	if !strings.HasSuffix(lines[len(lines)-1], "1, 1") {
+		t.Errorf("error row %q, want the long error last and whole", lines[len(lines)-1])
+	}
+}
+
+func TestImagesAnnotsCellKeepsWholeOwnersThatFit(t *testing.T) {
+	owners := make([]pdfcore.ImageAnnotationRef, 16)
+	for i := range owners {
+		owners[i] = pdfcore.ImageAnnotationRef{ObjNum: 100 + i, Subtype: "Widget", FieldName: "Sig", Appearance: "N", PageNum: 1}
+	}
+	got := annotsCell(&pdfcore.ImageIndexEntry{AnnotationCount: 20, Annotations: owners})
+	if len(got) > maxAnnotsCellBytes || !strings.HasSuffix(got, "p1, ...") || !strings.HasPrefix(got, "20: 100 0 R Widget Sig /N p1, 101 0 R") {
+		t.Errorf("cell %q (%d bytes), want whole owners then , ... within %d bytes", got, len(got), maxAnnotsCellBytes)
 	}
 }
 
@@ -228,8 +255,8 @@ func TestImagesDumpPlainAnnotsHeaderOnAnEmptyIndex(t *testing.T) {
 	if err := printImagesPlain(&out, []*pdfcore.ImageIndexEntry{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Fields(out.String()); strings.Join(got, " ") != "REF SIZE BPC COLORSPACE FILTERS FLAGS EST PAGES ERROR ANNOTS" {
-		t.Errorf("header %q, want ANNOTS as the last column", out.String())
+	if got := strings.Fields(out.String()); strings.Join(got, " ") != "REF SIZE BPC COLORSPACE FILTERS FLAGS EST PAGES ANNOTS ERROR" {
+		t.Errorf("header %q, want ANNOTS between PAGES and ERROR", out.String())
 	}
 }
 
