@@ -83,8 +83,9 @@ const (
 
 // ImageIndexEntry is one row in the per-document image index produced by
 // Inspector.GetImageIndex: an image XObject referenced from page resources
-// (directly, inherited, or through nested Form XObjects), deduplicated by
-// object reference, or an error row (NodeID "") naming where the walk stopped.
+// (directly, inherited, or through nested Form XObjects) or from an appearance
+// stream of an annotation in a page's /Annots, deduplicated by object
+// reference, or an error row (NodeID "") naming where the walk stopped.
 // It carries object references and dictionary-level facts only, never bytes.
 type ImageIndexEntry struct {
 	// ObjNum is the image's object number; 0 on an error row.
@@ -130,10 +131,12 @@ type ImageIndexEntry struct {
 	// EstimatedBytes is the decoded size the declared geometry implies; 0 when
 	// unknown.
 	EstimatedBytes int64 `json:"estimatedBytes"`
-	// FirstPage is the lowest page number referencing the image; 0 on an error
-	// row.
+	// FirstPage is the lowest page number referencing the image, from the
+	// page's resources or from an appearance of an annotation on the page; 0
+	// on an error row.
 	FirstPage int `json:"firstPage"`
-	// PageCount is the number of distinct pages referencing the image.
+	// PageCount is the number of distinct pages referencing the image, each
+	// counted once however many routes reach the image on it.
 	PageCount int `json:"pageCount"`
 	// FirstPages lists the referencing pages ascending, at most
 	// maxImageFirstPages of them; GetImagePages returns the full list. Empty,
@@ -147,6 +150,13 @@ type ImageIndexEntry struct {
 	Warning string `json:"warning"`
 	// Err is the error-row message, or the failure of an image's facts read.
 	Err string `json:"error"`
+	// AnnotationCount is the number of annotation uses of the image: one per
+	// distinct annotation, page, appearance and state that reaches it.
+	AnnotationCount int `json:"annotationCount"`
+	// Annotations lists the first maxImageFirstPages annotation uses in walk
+	// order (page, /Annots order, /N /R /D, state); GetImagePageGroups lists
+	// every one. Empty, never null.
+	Annotations []ImageAnnotationRef `json:"annotations"`
 }
 
 // ImagePageGroup lists the image uses on one numbered page, in walk order.
@@ -158,10 +168,11 @@ type ImagePageGroup struct {
 	// Images holds the page's image uses; empty, never null, for a page with
 	// no images.
 	Images []ImagePageUse `json:"images"`
-	// Incomplete is true when the walk did not finish this page's resources:
-	// the walk stopped on this page, a Form XObject on it was nested past the
-	// cap, or an entry or the page itself could not be read. Images then holds
-	// only what was reached, and an error row naming the page says why.
+	// Incomplete is true when the walk did not finish this page's resources or
+	// the appearances of its annotations: the walk stopped on this page, a Form
+	// XObject on it was nested past the cap, or an entry, an annotation value
+	// or the page itself could not be read. Images then holds only what was
+	// reached, and an error row naming the page says why.
 	Incomplete bool `json:"incomplete"`
 }
 
@@ -173,15 +184,51 @@ type ImagePageRef struct {
 	NodeID string `json:"nodeId"`
 }
 
-// ImagePageUse is one image reached from a page's resources.
+// ImagePageUse is one image reached from a page's resources or from an
+// appearance stream of an annotation in the page's /Annots.
 type ImagePageUse struct {
 	// ObjNum is the image's object number.
 	ObjNum int `json:"objNum"`
 	// Gen is the generation of ObjNum.
 	Gen int `json:"gen"`
-	// Path holds the resource names from the page's /XObject down to the image,
-	// e.g. ["Fm1", "Im0"].
+	// Path holds the resource names down to the image, e.g. ["Fm1", "Im0"]:
+	// from the page's /XObject, or from the appearance stream's /XObject when
+	// Annotation is set.
 	Path []string `json:"path"`
+	// Annotation is the annotation appearance the use is reached from; nil for
+	// a use reached from the page's resources.
+	Annotation *ImageAnnotationRef `json:"annotation"`
+}
+
+// ImageAnnotationRef is one annotation appearance that reaches an image: the
+// annotation, which of its appearances and states, and the page whose /Annots
+// lists it.
+type ImageAnnotationRef struct {
+	// ObjNum is the annotation's object number; 0 for a direct dictionary in
+	// /Annots.
+	ObjNum int `json:"objNum"`
+	// Gen is the generation of ObjNum.
+	Gen int `json:"gen"`
+	// NodeID is the annotation's tree node id; "" for a direct dictionary.
+	NodeID string `json:"nodeId"`
+	// Subtype is the annotation's /Subtype name (Widget, Stamp, ...); "" when
+	// absent or not a name.
+	Subtype string `json:"subtype"`
+	// FieldName is the fully qualified field name of a widget, the /T of the
+	// widget and of each /Parent joined with ".", cut to 1024 bytes and ending
+	// in "..." when longer; "" for a widget with no /T up the chain and for
+	// every other subtype.
+	FieldName string `json:"fieldName"`
+	// Appearance is the /AP entry the image is reached from: N, R or D.
+	Appearance string `json:"appearance"`
+	// State is the appearance-state key when the entry is a state dictionary;
+	// "" when the entry is the appearance stream itself.
+	State string `json:"state"`
+	// PageNum is the 1-based number of the page whose /Annots lists the
+	// annotation.
+	PageNum int `json:"pageNum"`
+	// PageNodeID is that page's /Page node id; "" for a direct page dictionary.
+	PageNodeID string `json:"pageNodeId"`
 }
 
 // ObjectDetail holds the full inspection data for a single PDF object.

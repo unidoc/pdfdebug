@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,8 +112,108 @@ func TestImagesDumpPlainImageWithNoFlagsFiltersOrColourSpaceShowsDashes(t *testi
 		t.Fatalf("got %d lines, want header plus 1 row:\n%s", len(lines), out.String())
 	}
 	fields := strings.Fields(lines[1])
-	want := []string{"9", "0", "R", "1x1", "8", "-", "-", "-", "0", "1:", "1", "-"}
+	want := []string{"9", "0", "R", "1x1", "8", "-", "-", "-", "0", "1:", "1", "-", "-"}
 	if strings.Join(fields, " ") != strings.Join(want, " ") {
 		t.Errorf("row fields %q, want %q", fields, want)
 	}
+}
+
+// imagesIndexWithAnnotations decodes the entries the annotation column tests
+// print: one widget owner, two owners listed of three (an indirect widget in a
+// state and a direct stamp), a page-only image, an owner whose field name has a
+// non-ASCII byte, and an error row. Decoded from JSON so the keys arrive as
+// the dump writes them.
+func imagesIndexWithAnnotations(t *testing.T) []*pdfcore.ImageIndexEntry {
+	t.Helper()
+	ref := func(obj int, subtype, field, ap, state string, page int) string {
+		nodeID := ""
+		if obj != 0 {
+			nodeID = "obj:0:" + strconv.Itoa(obj)
+		}
+		b, _ := json.Marshal(map[string]any{"objNum": obj, "gen": 0, "nodeId": nodeID, "subtype": subtype, "fieldName": field,
+			"appearance": ap, "state": state, "pageNum": page, "pageNodeId": "obj:0:" + strconv.Itoa(100+page)})
+		return string(b)
+	}
+	img := func(obj, count int, owners ...string) string {
+		return `{"objNum":` + strconv.Itoa(obj) + `,"gen":0,"nodeId":"obj:0:` + strconv.Itoa(obj) + `","width":2,"height":2,"bitsPerComponent":8,` +
+			`"colorSpace":"DeviceGray","filters":[],"firstPage":1,"pageCount":1,"firstPages":[1],"firstPageNodeIds":["obj:0:101"],` +
+			`"annotationCount":` + strconv.Itoa(count) + `,"annotations":[` + strings.Join(owners, ",") + `]}`
+	}
+	doc := "[" + strings.Join([]string{
+		img(9, 1, ref(7, "Widget", "Signature1", "N", "", 1)),
+		img(10, 3, ref(12, "Widget", "Group.Check", "N", "Off", 2), ref(0, "Stamp", "", "N", "", 3)),
+		img(11, 0),
+		img(13, 1, ref(5, "Widget", "Caf\u00e9", "N", "", 1)),
+		`{"filters":[],"firstPages":[],"firstPageNodeIds":[],"annotationCount":0,"annotations":[],"error":"image walk stopped"}`,
+	}, ",") + "]"
+	var index []*pdfcore.ImageIndexEntry
+	if err := json.Unmarshal([]byte(doc), &index); err != nil {
+		t.Fatal(err)
+	}
+	return index
+}
+
+// annotsCells returns the ANNOTS cell of each data row, cut at the header's
+// column starts.
+func annotsCells(t *testing.T, out string) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	start, end := strings.Index(lines[0], "ANNOTS"), strings.Index(lines[0], "ERROR")
+	if start < 0 || end < start || start < strings.Index(lines[0], "PAGES") {
+		t.Fatalf("header %q, want an ANNOTS column between PAGES and ERROR", lines[0])
+	}
+	var cells []string
+	for _, l := range lines[1:] {
+		if len(l) < end {
+			t.Fatalf("row %q is shorter than the header's ERROR column", l)
+		}
+		cells = append(cells, strings.TrimSpace(l[start:end]))
+	}
+	return cells
+}
+
+func TestImagesDumpPlainAnnotsColumn(t *testing.T) {
+	var out bytes.Buffer
+	if err := printImagesPlain(&out, imagesIndexWithAnnotations(t)); err != nil {
+		t.Fatal(err)
+	}
+	got := annotsCells(t, out.String())
+	want := []string{
+		"1: 7 0 R Widget Signature1 /N p1",
+		"3: 12 0 R Widget Group.Check /N/Off p2, direct Stamp /N p3, ...",
+		"-",
+		`1: 5 0 R Widget "Caf\u00e9" /N p1`,
+		"-",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ANNOTS cells %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d ANNOTS %q, want %q", i+1, got[i], want[i])
+		}
+	}
+}
+
+func TestImagesDumpPlainAnnotsHeaderOnAnEmptyIndex(t *testing.T) {
+	var out bytes.Buffer
+	if err := printImagesPlain(&out, []*pdfcore.ImageIndexEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(out.String()); strings.Join(got, " ") != "REF SIZE BPC COLORSPACE FILTERS FLAGS EST PAGES ANNOTS ERROR" {
+		t.Errorf("header %q, want ANNOTS between PAGES and ERROR", out.String())
+	}
+}
+
+func TestImagesHelpLineNamesAnnotationAppearances(t *testing.T) {
+	want := "Dump the image index (plural: every image XObject referenced from page resources or annotation appearances (/AP), deduplicated; inline BI/ID/EI images are not listed)"
+	for _, c := range commandSpecs {
+		if c.name == "dump images" {
+			if c.summary != want {
+				t.Errorf("dump images help line %q, want %q", c.summary, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no dump images entry in commandSpecs")
 }

@@ -431,8 +431,8 @@ func (s *PDFService) GetPageIndex(tabID string) ([]*pdfcore.PageIndexEntry, erro
 }
 
 // GetImageIndex returns the image index for the document in tabID: one entry
-// per image XObject referenced from page resources, deduplicated by object
-// reference, then error rows where the walk stopped. Powers the Images
+// per image XObject referenced from page resources or annotation appearances,
+// deduplicated by object reference, then error rows where the walk stopped. Powers the Images
 // navigator. Lazy on first call, cached per document state.
 func (s *PDFService) GetImageIndex(tabID string) ([]*pdfcore.ImageIndexEntry, error) {
 	var result []*pdfcore.ImageIndexEntry
@@ -444,8 +444,9 @@ func (s *PDFService) GetImageIndex(tabID string) ([]*pdfcore.ImageIndexEntry, er
 	return result, err
 }
 
-// GetImagePages returns every page, ascending, whose resources reference the
-// image with object number objNum, each with its /Page node id. The Images
+// GetImagePages returns every page, ascending, whose resources or annotation
+// appearances reference the image with object number objNum, each with its
+// /Page node id. The Images
 // navigator calls it to list the pages past an entry's capped FirstPages.
 // Read from the cached image walk.
 func (s *PDFService) GetImagePages(tabID string, objNum int) ([]pdfcore.ImagePageRef, error) {
@@ -460,7 +461,8 @@ func (s *PDFService) GetImagePages(tabID string, objNum int) ([]pdfcore.ImagePag
 
 // GetImagePageGroups returns the images of every numbered page that uses one
 // or that the walk did not finish, in document order, each with its
-// resource-name path and the page's node id. Powers the Images navigator's
+// resource-name path, the annotation appearance it is reached from when there
+// is one, and the page's node id. Powers the Images navigator's
 // by-page view. Read from the cached image walk.
 func (s *PDFService) GetImagePageGroups(tabID string) ([]pdfcore.ImagePageGroup, error) {
 	var result []pdfcore.ImagePageGroup

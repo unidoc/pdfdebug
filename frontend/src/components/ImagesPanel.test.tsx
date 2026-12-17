@@ -2,8 +2,8 @@
  * The Images navigator, driven through the main layout's rail: the third rail
  * destination, text rows built from GetImageIndex with a badge strip, the flat
  * and by-page views, sorting, page expansion, the shared selection that opens
- * the existing image preview, the "Show node in tree" menu, empty states and
- * the per-tab cache.
+ * the existing image preview, the "Show node in tree" menu, empty states,
+ * the per-tab cache, and the rows for images drawn by annotation appearances.
  *
  * Run: cd frontend && npx vitest run src/components/ImagesPanel.test.tsx
  */
@@ -19,7 +19,7 @@ import { dispatchOpenedDocument } from '../lib/openedDocuments';
 const RAIL_KEY = 'unidoc-pdf-debugger:left-rail';
 
 const EMPTY_COPY =
-  "No image XObjects are referenced from this document's page resources. Inline images (BI/ID/EI) are not listed.";
+  "No image XObjects are referenced from this document's page resources or annotation appearances. Inline images (BI/ID/EI) are not listed.";
 
 vi.mock('allotment', () => {
   function Pane({ children }: { children: ReactNode }) {
@@ -112,6 +112,20 @@ interface ImageEntry {
   firstPageNodeIds: string[];
   warning: string;
   error: string;
+  annotationCount: number;
+  annotations: AnnotationRef[];
+}
+
+interface AnnotationRef {
+  objNum: number;
+  gen: number;
+  nodeId: string;
+  subtype: string;
+  fieldName: string;
+  appearance: string;
+  state: string;
+  pageNum: number;
+  pageNodeId: string;
 }
 
 const pageNodeId = (n: number) => `obj:0:${100 + n}`;
@@ -139,6 +153,8 @@ function img(objNum: number, over: Partial<ImageEntry> = {}): ImageEntry {
     firstPages: [1],
     warning: '',
     error: '',
+    annotationCount: 0,
+    annotations: [],
     ...over,
     firstPageNodeIds: over.firstPageNodeIds ?? (over.firstPages ?? [1]).map(pageNodeId),
   };
@@ -1429,5 +1445,266 @@ describe('ContextMenu key', () => {
     await user.click(row);
     await user.keyboard('{ContextMenu}');
     expect(armedRowMenu(row)?.menu).toBe('row-reveal');
+  });
+});
+
+describe('annotation appearance images', () => {
+  const sigOwner: AnnotationRef = {
+    objNum: 7,
+    gen: 0,
+    nodeId: 'obj:0:7',
+    subtype: 'Widget',
+    fieldName: 'Signature1',
+    appearance: 'N',
+    state: '',
+    pageNum: 1,
+    pageNodeId: pageNodeId(1),
+  };
+  const directOwner: AnnotationRef = { ...sigOwner, objNum: 0, nodeId: '', subtype: 'Stamp', fieldName: '' };
+  const stateOwner: AnnotationRef = { ...sigOwner, objNum: 8, nodeId: 'obj:0:8', fieldName: 'Group.Check', state: 'Off', pageNum: 2, pageNodeId: pageNodeId(2) };
+  const sigImage = img(9, { annotationCount: 1, annotations: [sigOwner] });
+  const stamped = img(40, { firstPage: 1, pageCount: 2, firstPages: [1, 2], annotationCount: 2, annotations: [directOwner, stateOwner] });
+  const manyOwners = range(1, 16).map((k) => ({ ...sigOwner, objNum: 200 + k, nodeId: `obj:0:${200 + k}`, fieldName: `W${k}` }));
+  const shared = img(50, { annotationCount: 20, annotations: manyOwners });
+
+  function annotationRows(panel: HTMLElement) {
+    return within(panel).queryAllByTestId('image-annotation-row');
+  }
+
+  function annotationRow(panel: HTMLElement, text: string) {
+    const row = annotationRows(panel).find((r) => (r.textContent ?? '').includes(text));
+    expect(row, `no annotation row containing ${text}`).toBeDefined();
+    return row!;
+  }
+
+  beforeEach(() => {
+    mockGetImageIndex.mockReset().mockResolvedValue([sigImage, inverted, stamped, shared]);
+  });
+
+  test('a flat row adds the annotation count to its usage text only when there are owners', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    expect(imageRow(panel, '9 0 R').textContent).toContain('used on 1 page, in 1 annotation use');
+    expect(imageRow(panel, '40 0 R').textContent).toContain('used on 2 pages, in 2 annotation uses');
+    expect(imageRow(panel, '19 0 R').textContent).toContain('used on 2 pages');
+    expect(imageRow(panel, '19 0 R').textContent).not.toContain('annotation');
+  });
+
+  test('expanding a row lists its pages, then one row per listed annotation use', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '9 0 R'));
+    await waitFor(() => expect(annotationRows(panel)).toHaveLength(1));
+    expect(hasPageRow(panel, 1)).toBe(true);
+    expect(annotationRows(panel)[0].textContent).toContain('Annot 7 0 R Widget Signature1 /N, page 1');
+  });
+
+  test('expanding a row past the first-pages cap that has owners fetches its pages, listed before the owners', async () => {
+    const capped = img(60, { firstPage: 1, pageCount: 3, firstPages: [1], annotationCount: 1, annotations: [sigOwner] });
+    mockGetImageIndex.mockReset().mockResolvedValue([capped]);
+    mockGetImagePages.mockReset().mockResolvedValue(pageRefs(1, 3));
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '60 0 R'));
+    await waitFor(() => expect(mockGetImagePages).toHaveBeenCalledWith('tab-1', 60));
+    await waitFor(() => expect(pageRows(panel)).toHaveLength(3));
+    const order = within(panel)
+      .queryAllByTestId(/^image-(page|annotation)-row$/)
+      .map((r) => r.getAttribute('data-testid'));
+    expect(order).toEqual(['image-page-row', 'image-page-row', 'image-page-row', 'image-annotation-row']);
+  });
+
+  test('a state owner names its appearance and state', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '40 0 R'));
+    await waitFor(() => expect(annotationRows(panel)).toHaveLength(2));
+    expect(annotationRow(panel, '8 0 R').textContent).toContain('Annot 8 0 R Widget Group.Check /N/Off, page 2');
+  });
+
+  test('clicking an annotation row selects the annotation, not the image', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '9 0 R'));
+    await waitFor(() => expect(annotationRows(panel)).toHaveLength(1));
+    await user.click(annotationRow(panel, '7 0 R'));
+    expect(activeTab().selectedNodeId).toBe('obj:0:7');
+    expect(activeTab().selectedNodeLabel).toBe('Annot 7 0 R');
+    expect(activeTab().selectedNodeIconHint).toBe('default');
+    expect(activeTab().selectedNodeIconHint).not.toBe('image');
+  });
+
+  test('an annotation row opens the Show node in tree menu', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '9 0 R'));
+    await waitFor(() => expect(annotationRows(panel)).toHaveLength(1));
+    expect(rightClickRow(annotationRow(panel, '7 0 R'))?.menu).toBe('row-reveal');
+  });
+
+  test('a direct annotation row has no node id and is not selectable', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '40 0 R'));
+    await waitFor(() => expect(annotationRows(panel)).toHaveLength(2));
+    const direct = annotationRows(panel).find((r) => (r.textContent ?? '').includes('Stamp'));
+    expect(direct).toBeDefined();
+    await user.click(direct!);
+    expect(activeTab().selectedNodeId).toBe('obj:0:40');
+    expect(rightClickRow(direct!)).toBeNull();
+  });
+
+  test('owners past the listed ones end in a muted row pointing at the By page view', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '50 0 R'));
+    const more = await within(panel).findByText(/4 more annotation uses; the By page view lists the rest/);
+    expect(annotationRows(panel)).toHaveLength(16);
+    const row = (more.closest('[data-row-id]') as HTMLElement | null) ?? more;
+    await user.click(row);
+    expect(activeTab().selectedNodeId).toBe('obj:0:50');
+  });
+
+  test('a by-page annotation use shows its owner before the path and names the field in its title', async () => {
+    mockGetImageIndex.mockReset().mockResolvedValue([sigImage]);
+    mockGetImagePageGroups.mockReset().mockResolvedValue([
+      { pageNum: 1, nodeId: pageNodeId(1), images: [{ objNum: 9, gen: 0, path: ['ImageSignature'], annotation: sigOwner }], incomplete: false },
+    ]);
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await user.click(button(panel, 'By page'));
+    await waitFor(() => expect(hasPageRow(panel, 1)).toBe(true));
+    await expand(user, pageRow(panel, 1));
+    const row = await waitFor(() => imageRow(panel, 'Annot 7 0 R /N > ImageSignature'));
+    expect(titles(row)).toContain('Signature1');
+    expect(titles(row)).toContain('Widget');
+    await user.click(row);
+    expect(activeTab().selectedNodeId).toBe('obj:0:9');
+    expect(activeTab().selectedNodeIconHint).toBe('image');
+  });
+
+  test('a by-page resource use keeps its plain path', async () => {
+    mockGetImageIndex.mockReset().mockResolvedValue([sigImage]);
+    mockGetImagePageGroups.mockReset().mockResolvedValue([
+      {
+        pageNum: 1,
+        nodeId: pageNodeId(1),
+        images: [
+          { objNum: 9, gen: 0, path: ['Im0'], annotation: null },
+          { objNum: 9, gen: 0, path: ['ImageSignature'], annotation: sigOwner },
+        ],
+        incomplete: false,
+      },
+    ]);
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await user.click(button(panel, 'By page'));
+    await waitFor(() => expect(hasPageRow(panel, 1)).toBe(true));
+    await expand(user, pageRow(panel, 1));
+    await waitFor(() => expect(imageRows(panel).filter((r) => (r.textContent ?? '').includes('9 0 R'))).toHaveLength(2));
+    const uses = imageRows(panel).filter((r) => (r.textContent ?? '').includes('9 0 R'));
+    expect(uses[0].textContent).toContain('Im0');
+    expect(uses[0].textContent).not.toContain('Annot');
+    expect(uses[1].textContent).toContain('Annot 7 0 R /N > ImageSignature');
+  });
+
+  test('an owner missing its string fields renders without undefined and is not selectable', async () => {
+    const partial: Record<string, unknown> = { ...sigOwner };
+    delete partial.nodeId;
+    delete partial.state;
+    delete partial.subtype;
+    delete partial.fieldName;
+    delete partial.appearance;
+    mockGetImageIndex.mockReset().mockResolvedValue([img(9, { annotationCount: 1, annotations: [partial as unknown as AnnotationRef] })]);
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await user.click(imageRow(panel, '9 0 R'));
+    expect(activeTab().selectedNodeId).toBe('obj:0:9');
+    await expand(user, imageRow(panel, '9 0 R'));
+    await waitFor(() => expect(annotationRows(panel)).toHaveLength(1));
+    const row = annotationRows(panel)[0];
+    expect(row.textContent).toContain('Annot direct, page 1');
+    expect(row.textContent).not.toContain('undefined');
+    expect(row.textContent).not.toContain('/');
+    await user.click(row);
+    expect(activeTab().selectedNodeId).toBe('obj:0:9');
+    expect(rightClickRow(row)).toBeNull();
+  });
+
+  test('an index without the annotation keys still renders as page-only images', async () => {
+    const legacy: Record<string, unknown> = { ...img(19, { firstPages: [2, 3], pageCount: 2 }) };
+    delete legacy.annotationCount;
+    delete legacy.annotations;
+    mockGetImageIndex.mockReset().mockResolvedValue([legacy]);
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    expect(imageRow(panel, '19 0 R').textContent).toContain('used on 2 pages');
+    await expand(user, imageRow(panel, '19 0 R'));
+    await waitFor(() => expect(hasPageRow(panel, 3)).toBe(true));
+    expect(annotationRows(panel)).toHaveLength(0);
+  });
+
+  test('a capped row with owners whose page fetch fails lists the failure before the owners, and re-expanding refetches', async () => {
+    const capped = img(60, { firstPage: 1, pageCount: 3, firstPages: [1], annotationCount: 1, annotations: [sigOwner] });
+    mockGetImageIndex.mockReset().mockResolvedValue([capped]);
+    mockGetImagePages.mockReset().mockRejectedValueOnce(new Error('walk gone')).mockResolvedValue(pageRefs(1, 3));
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '60 0 R'));
+    await waitFor(() => expect(imageRow(panel, 'Could not load the pages: walk gone')).toBeDefined());
+    expect(pageRows(panel)).toHaveLength(0);
+    expect(annotationRows(panel)).toHaveLength(1);
+    const rowsAfterFailure = within(panel).queryAllByTestId(/^image-(row|annotation-row)$/).map((r) => r.textContent ?? '');
+    const failureAt = rowsAfterFailure.findIndex((t) => t.includes('walk gone'));
+    const ownerAt = rowsAfterFailure.findIndex((t) => t.includes('Annot 7 0 R'));
+    expect(failureAt).toBeGreaterThanOrEqual(0);
+    expect(ownerAt).toBeGreaterThan(failureAt);
+
+    await user.click(imageRow(panel, '60 0 R'));
+    await user.keyboard('{ArrowLeft}');
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(mockGetImagePages).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pageRows(panel)).toHaveLength(3));
+    expect(annotationRows(panel)).toHaveLength(1);
+    expect(imageRows(panel).some((r) => (r.textContent ?? '').includes('walk gone'))).toBe(false);
+  });
+
+  test('one owner past the listed ones reads in the singular and the note has no Show node in tree menu', async () => {
+    mockGetImageIndex.mockReset().mockResolvedValue([img(50, { annotationCount: 17, annotations: manyOwners })]);
+    const user = userEvent.setup();
+    renderLayout();
+    openTab();
+    const panel = await showImages(user);
+    await expand(user, imageRow(panel, '50 0 R'));
+    const more = await within(panel).findByTestId('image-annotation-more-row');
+    expect(more.textContent).toContain('1 more annotation use; the By page view lists the rest');
+    expect(more.textContent).not.toContain('uses');
+    expect(rightClickRow(more)).toBeNull();
   });
 });

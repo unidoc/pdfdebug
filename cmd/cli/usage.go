@@ -38,7 +38,7 @@ var commandSpecs = []commandSpec{
 	{"dump structure", `[--json] [--pretty] [--password[=VALUE]] <file>`,
 		"Dump the structure tree (S, page, MCID/MCR/OBJR, Alt, ActualText, Lang) and per-page ParentTree vs content MCIDs"},
 	{"dump images", `[--json] [--pretty] [--password[=VALUE]] <file>`,
-		"Dump the image index (plural: every image XObject referenced from page resources, deduplicated; inline BI/ID/EI images are not listed)"},
+		"Dump the image index (plural: every image XObject referenced from page resources or annotation appearances (/AP), deduplicated; inline BI/ID/EI images are not listed)"},
 	{"dump bytes", `[--json] [--pretty] [--password[=VALUE]] <file>`,
 		"Dump raw document bytes, not extracted page text (use pdftotext for page prose; --json wraps the decoded text)"},
 	{"dump embedded", `[--json] [--ref "N G R" | --name NAME] [--password[=VALUE]] <file>`,

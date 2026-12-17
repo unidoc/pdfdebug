@@ -14,20 +14,45 @@ reference, `WxH`, BitsPerComponent, colour space, filters, a FLAGS column
 (`mask`, `SMask`, `Decode` for a `/Decode` that is not the colour space's
 default, `APP14 t=N`; the default is `[0 1]` per component, `[0 2^bpc-1]` for
 Indexed, and `[0 100]` plus the `/Range` for Lab), the decoded size the
-dictionary implies, and PAGES as `<count>: <pages>`, the page list capped with
-`, ...`. Rows come in first-use page order, then by object number.
+dictionary implies, PAGES as `<count>: <pages>`, the page list capped with
+`, ...`, and ANNOTS, the annotations that draw the image. Rows come in
+first-use page order, then by object number.
 
 An image counts as used on a page when it is referenced from the page's
-resources, inherited ones and nested Form XObjects included; content streams
-are not read, so it is not checked against `Do` operators. Inline images
-(`BI`/`ID`/`EI`) are not listed. No image is decoded.
+resources, inherited ones and nested Form XObjects included, or from an
+appearance stream of an annotation in the page's own `/Annots`: the `/N`, `/R`
+and `/D` entries of its `/AP`, and every state when an entry is a dictionary
+of appearance states. A page counts once however many routes reach the image
+on it. Content streams are not read, so an image is not checked against `Do`
+operators. Inline images (`BI`/`ID`/`EI`) are not listed. No image is decoded.
+
+ANNOTS is `-` for an image no annotation draws, and otherwise
+`<count>: <owner>, <owner>`, capped at 16 owners with `, ...`. One owner is one
+annotation, appearance and state on one page, printed as
+`<ref> <Subtype> [<field name>] /<appearance>[/<state>] p<page>`, for example
+`7 0 R Widget Signature1 /N p1` or `12 0 R Widget Group.Check /N/Off p2`. The
+field name is the widget's fully qualified name, its `/T` and each `/Parent`'s
+joined with `.`, cut to 1,024 bytes and ending in `...` when longer; other
+subtypes have none. A direct annotation dictionary
+prints `direct` for the reference. `--json` adds `annotationCount` and
+`annotations` to each entry, with `objNum`, `gen`, `nodeId`, `subtype`,
+`fieldName`, `appearance`, `state`, `pageNum` and `pageNodeId` per owner.
+
+An appearance stream is walked as a Form XObject: its `/Subtype` is not
+checked, and it counts as one form level for the nesting cap below. The walk
+does not read `/AS` (the current state), the `/F` hidden and no-view flags,
+`/MK` icons, or annotations that no page's `/Annots` lists.
 
 A row with `-` for the reference reports each problem in ERROR, and the command
 still exits 0. An unreadable resources dictionary, `/XObject` entry or form gets
-one row naming every page it affected. A Form XObject nested deeper than 32 is
+one row naming every page it affected, and so does an unreadable `/Annots`,
+annotation, `/AP` value or appearance stream. A form reached both as an
+`/XObject` entry and as an appearance stream gets one row for each route, each
+naming the pages that route affected. A Form XObject nested deeper than 32 is
 skipped along with the forms below it, with one row naming that form and its
 pages, and the walk carries on. Only the walk's budgets stop it: past 1,000,000
-resource entries or 4,000,000 image uses the walk ends, and that row names the
+resource entries (each `/Annots` element, each appearance stream visit and
+each entry of a state dictionary count as one) or 4,000,000 image uses the walk ends, and that row names the
 pages left unwalked. An unreadable page tree also gets a row, naming the last
 page reached. A warning on a readable image, such as a rejected `/Decode`,
 shows in ERROR as `warning: ...`, after the image's error when it has one.

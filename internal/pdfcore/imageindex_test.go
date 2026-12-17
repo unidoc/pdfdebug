@@ -655,7 +655,7 @@ func TestImageIndexEmptyListsMarshalAsArrays(t *testing.T) {
 	if string(raw[0]["filters"]) != "[]" {
 		t.Errorf("an unfiltered image marshals filters %s, want []", raw[0]["filters"])
 	}
-	for _, k := range []string{"filters", "firstPages", "firstPageNodeIds"} {
+	for _, k := range []string{"filters", "firstPages", "firstPageNodeIds", "annotations"} {
 		if string(raw[1][k]) != "[]" {
 			t.Errorf("an error row marshals %s %s, want []", k, raw[1][k])
 		}
@@ -801,10 +801,11 @@ func TestImageIndexFactsMatchGetImageData(t *testing.T) {
 		}
 		_ = ins.Close("tab")
 	}
-	// shared 2, nested 1, flags 5 (object 7 is only an /SMask target), and the
-	// one image in testdata/image-xobject.pdf.
-	if compared != 9 {
-		t.Errorf("compared %d images, want 9", compared)
+	// shared 2, nested 1, flags 5 (object 7 is only an /SMask target), the one
+	// image in testdata/image-xobject.pdf, and the five signature-widget
+	// appearance images in testdata/signed-incremental-ltv.pdf.
+	if compared != 14 {
+		t.Errorf("compared %d images, want 14", compared)
 	}
 }
 
