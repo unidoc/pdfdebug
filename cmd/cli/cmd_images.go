@@ -111,7 +111,8 @@ const maxAnnotsCellBytes = 120
 // annotsCell renders the plain ANNOTS cell: "-" when the image has no
 // annotation use, else the count and the listed owners, with ", ..." when the
 // count is larger or the owners do not fit in maxAnnotsCellBytes. A first
-// owner that does not fit is cut and ends in "...". Owners are ASCII
+// owner that does not fit, with the ", ..." it needs when more follow, is
+// cut to fit and ends in "...". Owners are ASCII
 // (annotationOwnerText quotes other bytes), so a byte cut splits no character.
 func annotsCell(e *pdfcore.ImageIndexEntry) string {
 	if e.AnnotationCount == 0 {
@@ -129,7 +130,7 @@ func annotsCell(e *pdfcore.ImageIndexEntry) string {
 		}
 		if len(cell)+len(o)+tail > maxAnnotsCellBytes {
 			if i == 0 {
-				return cell + o[:maxAnnotsCellBytes-len(cell)-len("...")] + "..."
+				return cell + o[:min(len(o), maxAnnotsCellBytes-len(cell)-len("..."))] + "..."
 			}
 			return cell + ", ..."
 		}

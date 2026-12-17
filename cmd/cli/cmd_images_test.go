@@ -239,6 +239,25 @@ func TestImagesDumpPlainLongCellsPadNoOtherRow(t *testing.T) {
 	}
 }
 
+func TestImagesAnnotsCellFirstOwnerAtEveryLengthNearTheCapFits(t *testing.T) {
+	for _, count := range []int{1, 2, 20, 4000000} {
+		for n := 60; n <= 140; n++ {
+			owners := []pdfcore.ImageAnnotationRef{{ObjNum: 7, Subtype: "Widget", FieldName: strings.Repeat("x", n), Appearance: "N", PageNum: 1}}
+			if count > 1 {
+				owners = append(owners, pdfcore.ImageAnnotationRef{ObjNum: 8, Subtype: "Widget", Appearance: "N", PageNum: 1})
+			}
+			got := annotsCell(&pdfcore.ImageIndexEntry{AnnotationCount: count, Annotations: owners})
+			if len(got) > maxAnnotsCellBytes {
+				t.Errorf("count %d, field name %d bytes: cell is %d bytes, want at most %d", count, n, len(got), maxAnnotsCellBytes)
+			}
+			shown := count == len(owners) && strings.HasSuffix(got, "8 0 R Widget /N p1")
+			if count > 1 && !shown && !strings.HasSuffix(got, "...") {
+				t.Errorf("count %d, field name %d bytes: cell %q does not show that more owners follow", count, n, got)
+			}
+		}
+	}
+}
+
 func TestImagesAnnotsCellKeepsWholeOwnersThatFit(t *testing.T) {
 	owners := make([]pdfcore.ImageAnnotationRef, 16)
 	for i := range owners {
