@@ -70,8 +70,9 @@ pdfdebug dump images file.pdf
 pdfdebug dump image --metadata --ref "4 0 R" file.pdf
 ```
 
-`dump images` lists every image XObject referenced from page resources, with
-its reference in the REF column. Pass that reference to `dump image --metadata`
+`dump images` lists every image XObject referenced from page resources or from
+annotation appearances (`/AP`), with its reference in the REF column and the
+annotations that draw it in ANNOTS. Pass that reference to `dump image --metadata`
 for the image dictionary and how its samples are interpreted (see
 [`dump image`](cli/images-and-fonts.md#dump-image)). Without `--metadata`,
 `dump image --json` also carries the image data in its `base64` field, so
@@ -111,7 +112,7 @@ Each description links to the command's section on its reference page.
 | `dump page` | [Assembled per-page render info **(EXPERIMENTAL)**](cli/pages-and-content.md#dump-page) | `--info N`, `--section`, `--forms-recursive` |
 | `dump stream` | [A decoded content stream (page, object, or XObject)](cli/pages-and-content.md#dump-stream) | `--page`/`--ref`/`--xobject`, `--raw`, `--ops` |
 | `dump bytes` | [Raw document bytes, not extracted page text](cli/pages-and-content.md#dump-bytes) | - |
-| `dump images` | [The image index (every image XObject referenced from page resources, deduplicated)](cli/images-and-fonts.md#dump-images) | - |
+| `dump images` | [The image index (every image XObject referenced from page resources or annotation appearances, deduplicated)](cli/images-and-fonts.md#dump-images) | - |
 | `dump image` | [Image XObject data, metadata and sample interpretation](cli/images-and-fonts.md#dump-image) | `--ref`, `--metadata` |
 | `dump font` | [A font view (encoding, CMap, glyph mapping, health)](cli/images-and-fonts.md#dump-font) | `--ref`, `--glyphs` |
 | `dump embedded` | [Embedded/associated files; extracts one's bytes to stdout](cli/document-data.md#dump-embedded) | `--ref`/`--name` |

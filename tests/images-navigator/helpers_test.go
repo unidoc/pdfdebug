@@ -166,6 +166,7 @@ var imageEntryKeys = []string{
 	"decodeNonDefault", "sampleInterpretation", "adobeMarker",
 	"adobeTransform", "estimatedBytes", "firstPage", "pageCount",
 	"firstPages", "firstPageNodeIds", "warning", "error",
+	"annotationCount", "annotations",
 }
 
 // imageFacts mirrors the fields of `dump image --json --metadata` that the

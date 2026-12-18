@@ -1370,6 +1370,135 @@ func objectSyntaxObjStmPDF(member6 string) []byte {
 	return []byte(b.String())
 }
 
+// annotationAppearanceAssemble lays out objs as a classic-xref PDF whose
+// catalog is object 1; numbers absent from objs are free entries.
+func annotationAppearanceAssemble(objs map[int]string) []byte {
+	maxNum := 0
+	for n := range objs {
+		maxNum = max(maxNum, n)
+	}
+	var b strings.Builder
+	b.WriteString("%PDF-1.7\n")
+	offsets := map[int]int{}
+	for n := 1; n <= maxNum; n++ {
+		body, ok := objs[n]
+		if !ok {
+			continue
+		}
+		offsets[n] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", n, body)
+	}
+	xrefOff := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", maxNum+1)
+	for n := 1; n <= maxNum; n++ {
+		if off, ok := offsets[n]; ok {
+			fmt.Fprintf(&b, "%010d 00000 n \n", off)
+		} else {
+			b.WriteString("0000000000 00000 f \n")
+		}
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", maxNum+1, xrefOff)
+	return []byte(b.String())
+}
+
+// annotationAppearanceStream renders a stream body with dict entries and a
+// matching /Length.
+func annotationAppearanceStream(dict, data string) string {
+	return fmt.Sprintf("<< %s /Length %d >>\nstream\n%s\nendstream", dict, len(data), data)
+}
+
+// annotationAppearanceImage is an uncompressed 2x2 DeviceGray image.
+func annotationAppearanceImage() string {
+	return annotationAppearanceStream("/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x00\x01\x01\x00")
+}
+
+// annotationAppearanceForm is a Form XObject whose /Resources /XObject holds
+// xobjects; withSubtype false leaves out /Type and /Subtype, as some writers
+// do on appearance streams.
+func annotationAppearanceForm(xobjects string, withSubtype bool) string {
+	dict := "/BBox [0 0 10 10] /Resources << /XObject << " + xobjects + " >> >>"
+	if withSubtype {
+		dict = "/Type /XObject /Subtype /Form " + dict
+	}
+	return annotationAppearanceStream(dict, "q Q")
+}
+
+// annotationAppearanceImagesPDF builds three pages whose images are reached
+// from page resources and from annotation appearances. Images A to E are
+// objects 10 to 14.
+//
+// Page 1 (3): image A in its /XObject; /Annots [30 0 R], a /Stamp whose
+// /AP /N stream 31 names A (/ImA) and form 32 (/Fm), which names B (/ImB).
+// Page 2 (4): /Annots [21 0 R], a checkbox widget kid with no /T under field
+// 20 (/T (Group)), /AP << /N << /On 22 0 R /Off 23 0 R >> /D << /On 24 0 R >> >>;
+// 22 (no /Subtype) and 24 name C, 23 names D.
+// Page 3 (5): /Annots [30 0 R and a direct /FreeText dictionary whose /AP /N
+// stream 36 names E].
+func annotationAppearanceImagesPDF() []byte {
+	box := "/MediaBox [0 0 612 792]"
+	freeText := "<< /Type /Annot /Subtype /FreeText /Rect [0 0 10 10] /DA (/Helv 10 Tf) /AP << /N 36 0 R >> >>"
+	return annotationAppearanceAssemble(map[int]string{
+		1:  "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [20 0 R] >> >>",
+		2:  "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+		3:  "<< /Type /Page /Parent 2 0 R " + box + " /Resources << /XObject << /ImA 10 0 R >> >> /Annots [30 0 R] >>",
+		4:  "<< /Type /Page /Parent 2 0 R " + box + " /Resources << >> /Annots [21 0 R] >>",
+		5:  "<< /Type /Page /Parent 2 0 R " + box + " /Resources << >> /Annots [30 0 R " + freeText + "] >>",
+		10: annotationAppearanceImage(),
+		11: annotationAppearanceImage(),
+		12: annotationAppearanceImage(),
+		13: annotationAppearanceImage(),
+		14: annotationAppearanceImage(),
+		20: "<< /FT /Btn /T (Group) /Kids [21 0 R] >>",
+		21: "<< /Type /Annot /Subtype /Widget /Parent 20 0 R /P 4 0 R /Rect [0 0 10 10] /AS /Off /AP << /N << /On 22 0 R /Off 23 0 R >> /D << /On 24 0 R >> >> >>",
+		22: annotationAppearanceForm("/ImC 12 0 R", false),
+		23: annotationAppearanceForm("/ImD 13 0 R", true),
+		24: annotationAppearanceForm("/ImC 12 0 R", true),
+		30: "<< /Type /Annot /Subtype /Stamp /Rect [0 0 10 10] /AP << /N 31 0 R >> >>",
+		31: annotationAppearanceForm("/ImA 10 0 R /Fm 32 0 R", true),
+		32: annotationAppearanceForm("/ImB 11 0 R", true),
+		36: annotationAppearanceForm("/ImE 14 0 R", true),
+	})
+}
+
+// annotationAppearanceBoundsPDF builds two pages that exercise the walk
+// bounds under appearance streams. Images F, G1, H and G are objects 10 to 13.
+//
+// Page 1 (3): /Annots [20 0 R 21 0 R]. Stamp 20's /AP /N stream 22 names F
+// and form 23, which names 22 back (a cycle). Stamp 21's /AP /N stream 30
+// heads a chain of 32 nested forms, 31 to 62: form 31 names G1 and form 32,
+// form 62 (the 32nd, past the nesting cap) names G.
+// Page 2 (4): image H in its /XObject.
+func annotationAppearanceBoundsPDF() []byte {
+	box := "/MediaBox [0 0 612 792]"
+	objs := map[int]string{
+		1:  "<< /Type /Catalog /Pages 2 0 R >>",
+		2:  "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+		3:  "<< /Type /Page /Parent 2 0 R " + box + " /Resources << >> /Annots [20 0 R 21 0 R] >>",
+		4:  "<< /Type /Page /Parent 2 0 R " + box + " /Resources << /XObject << /ImH 12 0 R >> >> >>",
+		10: annotationAppearanceImage(),
+		11: annotationAppearanceImage(),
+		12: annotationAppearanceImage(),
+		13: annotationAppearanceImage(),
+		20: "<< /Type /Annot /Subtype /Stamp /Rect [0 0 10 10] /AP << /N 22 0 R >> >>",
+		21: "<< /Type /Annot /Subtype /Stamp /Rect [0 0 10 10] /AP << /N 30 0 R >> >>",
+		22: annotationAppearanceForm("/ImF 10 0 R /Fm 23 0 R", true),
+		23: annotationAppearanceForm("/Back 22 0 R", true),
+		30: annotationAppearanceForm("/Fm 31 0 R", true),
+	}
+	for k := 1; k <= 32; k++ {
+		num := 30 + k
+		switch k {
+		case 1:
+			objs[num] = annotationAppearanceForm(fmt.Sprintf("/ImG1 11 0 R /Fm %d 0 R", num+1), true)
+		case 32:
+			objs[num] = annotationAppearanceForm("/ImG 13 0 R", true)
+		default:
+			objs[num] = annotationAppearanceForm(fmt.Sprintf("/Fm %d 0 R", num+1), true)
+		}
+	}
+	return annotationAppearanceAssemble(objs)
+}
+
 // TestGenerateFixtures creates test PDF files used by the test suite.
 // Run with: go test -run TestGenerateFixtures -v ./testdata/
 func TestGenerateFixtures(t *testing.T) {
@@ -1741,10 +1870,11 @@ func TestGenerateFixtures(t *testing.T) {
 		})
 	}
 
-	// Object syntax fixtures, in a subdirectory so the top-level testdata
-	// glob does not pick them up. Each holds objects pdfcpu reads only by
-	// skipping or replacing part of them, or cross-reference data it reads
-	// around, so each must parse without validation, as pdfdebug opens files.
+	// Object syntax and annotation appearance fixtures, in subdirectories so
+	// the top-level testdata glob does not pick them up. Each object syntax
+	// file holds objects pdfcpu reads only by skipping or replacing part of
+	// them, or cross-reference data it reads around, so each must parse
+	// without validation, as pdfdebug opens files.
 	annot := "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] >>"
 	syntaxFixtures := []struct {
 		name    string
@@ -1768,6 +1898,8 @@ func TestGenerateFixtures(t *testing.T) {
 		{"object-syntax/offset-zero-entry.pdf", objectSyntaxClassicPDF(nil, "offset-zero")},
 		{"object-syntax/objstm-broken-object.pdf", objectSyntaxObjStmPDF("<< /A 1")},
 		{"object-syntax/objstm-non-name-key.pdf", objectSyntaxObjStmPDF("<< /Rect /Border [0 0 0] >>")},
+		{"annotation-appearances/appearance-images.pdf", annotationAppearanceImagesPDF()},
+		{"annotation-appearances/appearance-bounds.pdf", annotationAppearanceBoundsPDF()},
 	}
 	for _, fx := range syntaxFixtures {
 		t.Run(fx.name, func(t *testing.T) {
