@@ -321,13 +321,12 @@ type imageWalker struct {
 	// by reference, with its chain height, keyed by object number. widgetNames memoises each
 	// widget's qualified field name and partNames each field dictionary's
 	// /T, both keyed by the dictionary's address, which pdfcpu holds for the
-	// document's lifetime. names memoises nameText of the annotation and
-	// state names read. So an annotation or name met many times is read and
-	// converted once, and its uses share one string.
+	// document's lifetime. ownerNames memoises the cut nameText of the
+	// annotation subtype and state names read. So an annotation or name met
+	// many times is read and converted once, and its uses share one string.
 	fieldNames  map[int]fieldMemo
 	widgetNames map[uintptr]string
 	partNames   map[uintptr]fieldText
-	names       map[string]string
 	ownerNames  map[string]string
 	// skipAnnotations turns the annotation walk off; a field for tests.
 	skipAnnotations bool
@@ -346,7 +345,6 @@ func newImageWalker(ctx *pdfcpu_model.Context) *imageWalker {
 		fieldNames:  map[int]fieldMemo{},
 		widgetNames: map[uintptr]string{},
 		partNames:   map[uintptr]fieldText{},
-		names:       map[string]string{},
 		ownerNames:  map[string]string{},
 	}
 }
@@ -1042,18 +1040,8 @@ func (w *imageWalker) ownerName(name string) string {
 	if t, ok := w.ownerNames[name]; ok {
 		return t
 	}
-	t := clipFieldName(w.nameText(name)).s
+	t := clipFieldName(nameText(name)).s
 	w.ownerNames[name] = t
-	return t
-}
-
-// nameText returns nameText(name), converted once per distinct name.
-func (w *imageWalker) nameText(name string) string {
-	if t, ok := w.names[name]; ok {
-		return t
-	}
-	t := nameText(name)
-	w.names[name] = t
 	return t
 }
 
