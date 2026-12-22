@@ -1,9 +1,11 @@
 /**
  * @file Images navigator: every image XObject referenced from the document's
- * page resources, one text row per image object built from GetImageIndex,
- * with a flat view (rows expand to the pages that use the image) and a
- * by-page view (GetImagePageGroups). Rows write the shared selection with the
- * image icon hint, so the existing image preview renders a clicked image.
+ * page resources or annotation appearances (/AP), one text row per image
+ * object built from GetImageIndex, with a flat view (rows expand to the pages
+ * that use the image, then the annotations that draw it) and a by-page view
+ * (GetImagePageGroups). Image rows write the shared selection with the image
+ * icon hint, so the existing image preview renders a clicked image; an
+ * annotation row selects the annotation dictionary.
  */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from 'react-arborist';
@@ -46,6 +48,28 @@ interface ImageEntry {
   firstPageNodeIds: string[];
   warning: string;
   error: string;
+  /** Number of annotation uses; missing reads as 0. */
+  annotationCount: number;
+  /** The first annotation uses, capped; missing reads as []. */
+  annotations: AnnotationRef[];
+}
+
+/** One annotation appearance that reaches an image (pdfcore.ImageAnnotationRef). */
+interface AnnotationRef {
+  /** 0 for a direct dictionary in /Annots. */
+  objNum: number;
+  gen: number;
+  /** '' for a direct dictionary. */
+  nodeId: string;
+  subtype: string;
+  /** Fully qualified field name of a widget; '' otherwise. */
+  fieldName: string;
+  /** N, R or D. */
+  appearance: string;
+  /** Appearance-state key; '' when the entry is the stream itself. */
+  state: string;
+  pageNum: number;
+  pageNodeId: string;
 }
 
 /** One page of GetImagePages (pdfcore.ImagePageRef). */
@@ -60,7 +84,8 @@ interface PageGroup {
   pageNum: number;
   /** '' when the page has no /Page node id. */
   nodeId: string;
-  images: { objNum: number; gen: number; path: string[] }[];
+  /** annotation is null, or missing, for a use reached from the page's resources. */
+  images: { objNum: number; gen: number; path: string[]; annotation?: AnnotationRef | null }[];
   /** The walk did not finish this page; its images are only those reached. */
   incomplete?: boolean;
 }
@@ -68,10 +93,13 @@ interface PageGroup {
 type View = 'flat' | 'byPage';
 type Sort = 'firstUse' | 'objNum';
 
-/** One arborist row: an image, a page, or an error row. */
+/**
+ * One arborist row: an image, a page, an annotation use, the note counting
+ * annotation uses past the listed ones, or an error row.
+ */
 interface ImageRowData {
   id: string;
-  kind: 'image' | 'page' | 'error';
+  kind: 'image' | 'page' | 'annotation' | 'more' | 'error';
   /** Node id the row selects; '' for a row that cannot be selected. */
   nodeId: string;
   entry: ImageEntry | null;
@@ -81,8 +109,10 @@ interface ImageRowData {
   children: ImageRowData[] | null;
   /** A by-page row whose page the walk did not finish. */
   incomplete?: boolean;
-  /** Text of an error row that has no entry. */
+  /** Text of an error row that has no entry, or of a 'more' row. */
   message?: string;
+  /** The annotation of an annotation row, or of a by-page use reached from an appearance. */
+  annotation?: AnnotationRef | null;
 }
 
 /** Per-tab Images state: the fetched indexes, the view settings and each view's expansion. */
@@ -101,10 +131,53 @@ interface ImagesCache {
 }
 
 const EMPTY_COPY =
-  "No image XObjects are referenced from this document's page resources. Inline images (BI/ID/EI) are not listed.";
+  "No image XObjects are referenced from this document's page resources or annotation appearances. Inline images (BI/ID/EI) are not listed.";
 
 function refText(objNum: number, gen: number) {
   return `${objNum} ${gen} R`;
+}
+
+function plural(n: number, word: string) {
+  return `${n} ${n === 1 ? word : `${word}s`}`;
+}
+
+// "Annot 7 0 R", or "Annot direct" for a direct dictionary or one without a
+// node id.
+function annotRefText(a: AnnotationRef) {
+  return `Annot ${(a.nodeId ?? '') !== '' ? refText(a.objNum, a.gen) : 'direct'}`;
+}
+
+// "/N", or "/N/Off" for a state; a missing appearance or state is left out.
+function appearanceText(a: AnnotationRef) {
+  return [a.appearance ?? '', a.state ?? ''].filter((s) => s !== '').map((s) => `/${s}`).join('');
+}
+
+// "Annot 7 0 R Widget Signature1 /N, page 1"; a missing subtype, field name
+// or appearance is left out.
+function annotationText(a: AnnotationRef) {
+  return `${[annotRefText(a), a.subtype ?? '', a.fieldName ?? '', appearanceText(a)].filter((s) => s !== '').join(' ')}, page ${a.pageNum}`;
+}
+
+// "Annot 7 0 R /N", the owner prefix of a by-page use.
+function ownerText(a: AnnotationRef) {
+  return [annotRefText(a), appearanceText(a)].filter((s) => s !== '').join(' ');
+}
+
+// The annotation rows of a flat image row, then a note when the entry has
+// more annotation uses than it lists.
+function annotationRows(id: string, entry: ImageEntry): ImageRowData[] {
+  const owners = entry.annotations ?? [];
+  const rows = owners.map((a, k): ImageRowData => ({
+    id: `${id}/a${k}`, kind: 'annotation', nodeId: a.nodeId ?? '', entry: null, pageNum: a.pageNum, path: null, children: null, annotation: a,
+  }));
+  const more = (entry.annotationCount ?? 0) - owners.length;
+  if (more > 0) {
+    rows.push({
+      id: `${id}/amore`, kind: 'more', nodeId: '', entry: null, pageNum: 0, path: null, children: null,
+      message: `${plural(more, 'more annotation use')}; the By page view lists the rest`,
+    });
+  }
+  return rows;
 }
 
 function pageRow(id: string, pageNum: number, nodeId: string, children: ImageRowData[] | null): ImageRowData {
@@ -113,9 +186,9 @@ function pageRow(id: string, pageNum: number, nodeId: string, children: ImageRow
 
 // Flat rows in the chosen order; error rows (no node id) stay last in walk
 // order. Row ids are the entry's walk index, so expansion survives a re-sort.
-// An uncapped entry carries its page children; a capped one starts empty and
-// is filled from GetImagePages on expansion, or holds one error row when that
-// fetch failed.
+// An uncapped entry carries its page children; a capped one starts with none
+// and is filled from GetImagePages on expansion, or holds one error row when
+// that fetch failed. The entry's annotation uses follow the pages.
 function buildFlat(entries: ImageEntry[], sort: Sort, fullPages: Record<number, PageRef[]>, pagesErrors: Record<number, string>): ImageRowData[] {
   const indexed = entries.map((entry, i) => ({ entry, i }));
   const images = indexed.filter((x) => x.entry.nodeId !== '');
@@ -135,6 +208,8 @@ function buildFlat(entries: ImageEntry[], sort: Sort, fullPages: Record<number, 
       const pages = fullPages[i] ?? (entry.pageCount > first.length ? [] : first.map((n, k) => ({ pageNum: n, nodeId: ids[k] ?? '' })));
       children = pages.map((p) => pageRow(`${id}/p${p.pageNum}`, p.pageNum, p.nodeId, null));
     }
+    const annotations = annotationRows(id, entry);
+    if (annotations.length > 0) children = [...(children ?? []), ...annotations];
     return { id, kind: 'image', nodeId: entry.nodeId, entry, pageNum: 0, path: null, children };
   });
 }
@@ -162,6 +237,7 @@ function buildGroups(groups: PageGroup[], entries: ImageEntry[]): ImageRowData[]
         pageNum: g.pageNum,
         path: u.path ?? [],
         children: null,
+        annotation: u.annotation ?? null,
       };
     });
     return { ...pageRow(id, g.pageNum, g.nodeId ?? '', children), incomplete: g.incomplete === true };
@@ -232,6 +308,25 @@ function ImageRow({ node, style, dragHandle }: NodeRendererProps<ImageRowData>) 
     );
   }
 
+  if (row.kind === 'annotation' && row.annotation) {
+    const text = clamp(annotationText(row.annotation));
+    return (
+      <div style={style} ref={dragHandle} data-testid="image-annotation-row" data-row-id={row.id} className={rowClasses} title={text}>
+        {chevron}
+        <span className="text-text">{text}</span>
+      </div>
+    );
+  }
+
+  if (row.kind === 'more') {
+    return (
+      <div style={style} ref={dragHandle} data-testid="image-annotation-more-row" data-row-id={row.id} className={rowClasses}>
+        {chevron}
+        <span className="text-text-muted">{row.message}</span>
+      </div>
+    );
+  }
+
   const e = row.entry;
   if (row.kind === 'error' || e === null) {
     const msg = clamp(row.message ?? e?.error ?? '');
@@ -245,10 +340,12 @@ function ImageRow({ node, style, dragHandle }: NodeRendererProps<ImageRowData>) 
   }
 
   const filters = e.filters && e.filters.length > 0 ? clamp(e.filters.join(',')) : '-';
+  const annotationCount = e.annotationCount ?? 0;
+  const owner = row.annotation ?? null;
   const usage = row.path !== null
-    ? clamp(formatBreadcrumb(row.path))
-    : `used on ${e.pageCount} ${e.pageCount === 1 ? 'page' : 'pages'}`;
-  const title = [e.sampleInterpretation, e.warning].filter((s) => s !== '').map(clamp).join('\n');
+    ? clamp(`${owner ? `${ownerText(owner)} > ` : ''}${formatBreadcrumb(row.path)}`)
+    : `used on ${plural(e.pageCount, 'page')}${annotationCount > 0 ? `, in ${plural(annotationCount, 'annotation use')}` : ''}`;
+  const title = [owner ? annotationText(owner) : '', e.sampleInterpretation, e.warning].filter((s) => s !== '').map(clamp).join('\n');
   return (
     <div
       style={style}
@@ -373,7 +470,7 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
     if (current.pagesErrors[index] !== undefined) {
       const { [index]: _failed, ...rest } = current.pagesErrors;
       current.pagesErrors = rest;
-    } else if (row.children.length > 0) {
+    } else if (current.fullPages[index] !== undefined || e.pageCount <= (e.firstPages ?? []).length) {
       return;
     }
     void loadPages(activeTabId, id, index, e.objNum);
@@ -409,9 +506,13 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
     setPickedDisplayId(row.id);
     if (row.nodeId === selectedNodeIdRef.current) return;
     selectedNodeIdRef.current = row.nodeId;
+    // An annotation row selects the annotation dictionary, which the tree
+    // shows with the default icon, so the detail panel shows the dictionary.
     const payload = row.kind === 'page'
       ? { nodeId: row.nodeId, label: `Page ${row.pageNum}`, rawKey: '', iconHint: 'page' }
-      : { nodeId: row.nodeId, label: `Image ${row.entry ? refText(row.entry.objNum, row.entry.gen) : row.nodeId}`, rawKey: '', iconHint: 'image' };
+      : row.kind === 'annotation' && row.annotation
+        ? { nodeId: row.nodeId, label: annotRefText(row.annotation), rawKey: '', iconHint: 'default' }
+        : { nodeId: row.nodeId, label: `Image ${row.entry ? refText(row.entry.objNum, row.entry.gen) : row.nodeId}`, rawKey: '', iconHint: 'image' };
     dispatch({ type: 'SELECT_NODE', payload });
   }, [dispatch, selectedNodeIdRef, selectionRef]);
 
@@ -458,7 +559,7 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
     'data-row-id',
     (rowId) => {
       const row = dataRef.current ? findById(dataRef.current, rowId) : null;
-      // Error rows and pages without a node id have nothing to reveal.
+      // Error rows, notes, and pages or annotations without a node id have nothing to reveal.
       return row && row.nodeId !== '' ? { menu: ROW_MENU_REVEAL, nodeId: row.nodeId } : null;
     },
     (action, { nodeId }) => {

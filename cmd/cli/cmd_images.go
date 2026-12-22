@@ -12,7 +12,8 @@ import (
 
 // runImagesDump parses flags and dispatches the document-level image-index
 // dump. NOTE: this is the PLURAL command (every image XObject referenced from
-// page resources); the SINGULAR `dump image --ref` extracts one image.
+// page resources or annotation appearances); the SINGULAR `dump image --ref`
+// extracts one image.
 func runImagesDump(args []string) int {
 	filePath, f, ok := parseDocViewFlags("images", args)
 	if !ok {
@@ -63,12 +64,13 @@ func writeImagesDump(stdout, stderr io.Writer, index []*pdfcore.ImageIndexEntry,
 }
 
 // printImagesPlain renders the image index as an aligned table, one row per
-// entry. NON-CONTRACTUAL; use --json to parse.
+// entry. ANNOTS lists the annotation uses the entry carries. NON-CONTRACTUAL;
+// use --json to parse.
 func printImagesPlain(out io.Writer, index []*pdfcore.ImageIndexEntry) error {
-	t := newTable("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ERROR")
+	t := newTable("REF", "SIZE", "BPC", "COLORSPACE", "FILTERS", "FLAGS", "EST", "PAGES", "ANNOTS", "ERROR")
 	for _, e := range index {
 		if e.NodeID == "" {
-			t.AddRow("-", "-", "-", "-", "-", "-", "-", "-", dashIfEmpty(asciiSafe(e.Err)))
+			t.AddRow("-", "-", "-", "-", "-", "-", "-", "-", "-", dashIfEmpty(asciiSafe(e.Err)))
 			continue
 		}
 		pages := make([]string, len(e.FirstPages))
@@ -95,10 +97,70 @@ func printImagesPlain(out io.Writer, index []*pdfcore.ImageIndexEntry) error {
 			dashIfEmpty(strings.Join(imageFlags(e), ",")),
 			strconv.FormatInt(e.EstimatedBytes, 10),
 			pagesCell,
+			annotsCell(e),
 			dashIfEmpty(asciiSafe(errCell)),
 		)
 	}
 	return t.Render(out)
+}
+
+// maxAnnotsCellBytes caps the plain ANNOTS cell, which is not the last
+// column, so one long owner list does not pad every other row.
+const maxAnnotsCellBytes = 120
+
+// annotsCell renders the plain ANNOTS cell: "-" when the image has no
+// annotation use, else the count and the listed owners, with ", ..." when the
+// count is larger or the owners do not fit in maxAnnotsCellBytes. A first
+// owner that does not fit, with the ", ..." it needs when more follow, is
+// cut to fit and ends in "...". Owners are ASCII
+// (annotationOwnerText quotes other bytes), so a byte cut splits no character.
+func annotsCell(e *pdfcore.ImageIndexEntry) string {
+	if e.AnnotationCount == 0 {
+		return "-"
+	}
+	cell := fmt.Sprintf("%d: ", e.AnnotationCount)
+	for i, a := range e.Annotations {
+		o := annotationOwnerText(a)
+		if i > 0 {
+			o = ", " + o
+		}
+		tail := 0
+		if i < len(e.Annotations)-1 || e.AnnotationCount > len(e.Annotations) {
+			tail = len(", ...")
+		}
+		if len(cell)+len(o)+tail > maxAnnotsCellBytes {
+			if i == 0 {
+				return cell + o[:min(len(o), maxAnnotsCellBytes-len(cell)-len("..."))] + "..."
+			}
+			return cell + ", ..."
+		}
+		cell += o
+	}
+	if e.AnnotationCount > len(e.Annotations) {
+		cell += ", ..."
+	}
+	return cell
+}
+
+// annotationOwnerText renders one annotation use as "<ref> <Subtype>
+// [<fieldName>] /<appearance>[/<state>] p<page>", with "direct" for the ref
+// of a direct dictionary, e.g. "7 0 R Widget Signature1 /N p1".
+func annotationOwnerText(a pdfcore.ImageAnnotationRef) string {
+	parts := []string{"direct"}
+	if a.ObjNum != 0 {
+		parts[0] = fmt.Sprintf("%d %d R", a.ObjNum, a.Gen)
+	}
+	if a.Subtype != "" {
+		parts = append(parts, asciiSafe(a.Subtype))
+	}
+	if a.FieldName != "" {
+		parts = append(parts, asciiSafe(a.FieldName))
+	}
+	ap := "/" + a.Appearance
+	if a.State != "" {
+		ap += "/" + asciiSafe(a.State)
+	}
+	return strings.Join(append(parts, ap, "p"+strconv.Itoa(a.PageNum)), " ")
 }
 
 // imageFlags returns the badge words for the plain FLAGS column, in display
