@@ -230,7 +230,9 @@ function AppContent() {
         return
       }
       const msg = (data && data.message) || 'An unknown error occurred.'
-      dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message: mapErrorMessage(msg) } })
+      const warning = data && typeof data.warning === 'string' && data.warning ? data.warning : null
+      const message = [mapErrorMessage(msg), warning].filter(Boolean).join(' ')
+      dispatch({ type: 'SET_DOCUMENT_ERROR', payload: { message } })
     })
 
     const offNavBack = Events.On(NavigateBack, () => {

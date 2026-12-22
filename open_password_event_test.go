@@ -103,16 +103,19 @@ func TestGoSideOpen_PasswordRequiredKeepsTheBatchAdvisory(t *testing.T) {
 	}
 }
 
-func TestGoSideOpen_OtherErrorsCarryTheMessageOnly(t *testing.T) {
+// Other open errors carry the message and the batch advisory, and no
+// password fields.
+func TestGoSideOpen_OtherErrorsCarryTheMessageAndAdvisory(t *testing.T) {
+	const advisory = "2 unsupported files could not be opened"
 	for _, err := range []error{
 		pdfcore.ErrWrongPassword,
 		pdfcore.ErrUnsupportedEncryption,
 		fmt.Errorf("%w: bad xref", pdfcore.ErrMalformedPDF),
 	} {
 		t.Run(err.Error(), func(t *testing.T) {
-			payload, recorded := errorPayload(t, err, "2 unsupported files could not be opened")
-			if len(payload) != 1 || payload["message"] != err.Error() {
-				t.Errorf("payload = %v, want only the message %q", payload, err.Error())
+			payload, recorded := errorPayload(t, err, advisory)
+			if len(payload) != 2 || payload["message"] != err.Error() || payload["warning"] != advisory {
+				t.Errorf("payload = %v, want the message %q and the advisory, and no password fields", payload, err.Error())
 			}
 			if len(recorded) != 0 {
 				t.Errorf("Open Recent recorded %v, want nothing", recorded)

@@ -330,6 +330,21 @@ describe('Go-side open reporting password required', () => {
       ),
     );
   });
+
+  test('a batch advisory on a failed open is shown after the error message', async () => {
+    render(<App />);
+
+    emitEvent('document:error', {
+      message: 'encrypted PDF: wrong password',
+      warning: '1 unsupported file could not be opened',
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('error-banner')).toHaveTextContent(
+        'This PDF could not be opened. The password is wrong. 1 unsupported file could not be opened',
+      ),
+    );
+  });
 });
 
 describe('Go-side batch with a file that needs a password', () => {

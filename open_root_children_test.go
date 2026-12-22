@@ -8,11 +8,13 @@ import (
 	"unidoc-pdf-debugger/internal/pdfcore"
 )
 
-// childrenOpener is a pdfOpener whose open succeeds with info, whose
-// GetChildren returns childrenErr, and that records closes and Open Recent
-// calls.
+// childrenOpener is a pdfOpener whose OpenFile, GetTreeRoot and GetChildren
+// fail with openErr, rootErr and childrenErr when set, and that records
+// closes and Open Recent calls.
 type childrenOpener struct {
 	info        pdfcore.DocumentInfo
+	openErr     error
+	rootErr     error
 	childrenErr error
 	mu          sync.Mutex
 	closed      []string
@@ -20,12 +22,18 @@ type childrenOpener struct {
 }
 
 func (o *childrenOpener) OpenFile(path string) (*pdfcore.DocumentInfo, error) {
+	if o.openErr != nil {
+		return nil, o.openErr
+	}
 	info := o.info
 	info.FilePath = path
 	return &info, nil
 }
 
 func (o *childrenOpener) GetTreeRoot(string) (*pdfcore.TreeNode, error) {
+	if o.rootErr != nil {
+		return nil, o.rootErr
+	}
 	return &pdfcore.TreeNode{ID: "root"}, nil
 }
 
@@ -119,4 +127,37 @@ func TestGoSideOpen_StructuralWarningIsNotSentAsTheOpenWarning(t *testing.T) {
 			t.Errorf("warning = %v, want only the advisory %q", payload["warning"], advisory)
 		}
 	})
+}
+
+func TestGoSideOpen_FailedOpenKeepsTheAdvisory(t *testing.T) {
+	const advisory = "1 unsupported file could not be opened"
+	info := pdfcore.DocumentInfo{TabID: "tab-w", FileName: "a.pdf"}
+	cases := []struct {
+		name   string
+		opener *childrenOpener
+	}{
+		{"open fails", &childrenOpener{info: info, openErr: errors.New("malformed PDF")}},
+		{"tree root fails", &childrenOpener{info: info, rootErr: errors.New("no catalog")}},
+		{"root children fail", &childrenOpener{info: info, childrenErr: errors.New("root children unreadable")}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			payload, ok := payloadOf(runGoSideOpen(c.opener, advisory), eventDocumentError)
+			if !ok {
+				t.Fatalf("no %s event", eventDocumentError)
+			}
+			if payload["warning"] != advisory {
+				t.Errorf("warning = %v, want the advisory %q", payload["warning"], advisory)
+			}
+		})
+		t.Run(c.name+" without an advisory", func(t *testing.T) {
+			payload, ok := payloadOf(runGoSideOpen(c.opener, ""), eventDocumentError)
+			if !ok {
+				t.Fatalf("no %s event", eventDocumentError)
+			}
+			if w, has := payload["warning"]; has {
+				t.Errorf("warning = %v, want none", w)
+			}
+		})
+	}
 }
