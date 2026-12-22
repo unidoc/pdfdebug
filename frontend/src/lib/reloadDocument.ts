@@ -93,7 +93,6 @@ export async function reloadTab(
       rootNode: result.rootNode,
       rootChildren: result.rootChildren,
       reload: true,
-      warning: result.warning ?? null,
     });
     // The file can change again while the parse runs; the watcher may already
     // have reported that for the new id before its tab existed.

@@ -16,6 +16,7 @@ const mockCloseDocument = vi.fn();
 
 vi.mock('../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', () => ({
   Validate: vi.fn().mockResolvedValue({ problems: [] }),
+  GetDocumentProblems: vi.fn().mockResolvedValue([]),
   CloseDocument: (...args: unknown[]) => mockCloseDocument(...args),
 }));
 

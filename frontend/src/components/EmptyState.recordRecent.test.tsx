@@ -21,6 +21,7 @@ vi.mock(
     GetTreeRoot: vi.fn().mockResolvedValue({ id: 'root', label: 'Catalog' }),
     GetChildren: vi.fn().mockResolvedValue([]),
     Validate: vi.fn().mockResolvedValue({ problems: [] }),
+    GetDocumentProblems: vi.fn().mockResolvedValue([]),
     CloseDocument: vi.fn().mockResolvedValue(undefined),
     OpenFileDialog: (...a: unknown[]) => mockOpenFileDialog(...a),
     RecordRecentFile: (...a: unknown[]) => {

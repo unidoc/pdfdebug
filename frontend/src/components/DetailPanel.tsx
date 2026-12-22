@@ -44,7 +44,8 @@ import { PlainTextView } from './PlainTextView';
 import { EmbeddedDataView } from './EmbeddedDataView';
 import { DocumentMetadataView } from './DocumentMetadataView';
 import { SignaturesView, signaturesIssue, type SignatureEntryData } from './SignaturesView';
-import { TabIssueMarker } from './TabIssueMarker';
+import { SourceIssueMarker } from './SourceIssueMarker';
+import { setIssues } from '../lib/documentIssues';
 import { ValidateView } from './ValidateView';
 import { DiffView } from './DiffView';
 import { SMALL_BUTTON } from './buttonStyles';
@@ -174,6 +175,7 @@ function DetailPanelInner() {
   // actually have inbound refs.
   const [reverseRefs, setReverseRefs] = useState<ReverseRefEntry[]>([]);
   const [reverseRefsUnavailable, setReverseRefsUnavailable] = useState(false);
+  const [reverseRefsError, setReverseRefsError] = useState<string | null>(null);
   const [reverseRefsVisible, setReverseRefsVisible] = useState(false);
   const [reverseRefsLoaded, setReverseRefsLoaded] = useState(false);
 
@@ -310,22 +312,28 @@ function DetailPanelInner() {
 
   // One signature fetch per document tab. The result is passed
   // down to SignaturesView via the data prop so the view never issues a
-  // second fetch. A fetch failure keeps the message so the tab shows it. A
+  // second fetch. A fetch failure keeps the message so the tab shows it. Both
+  // outcomes are reported to the issue store, which feeds the tab marker. A
   // signature whose hole could not be checked because the file changed marks
   // the tab from a fresh disk check.
   useEffect(() => {
     if (!activeTabId) return;
     let cancelled = false;
-    GetSignatures(activeTabId)
+    const forTab = activeTabId;
+    GetSignatures(forTab)
       .then((result: unknown) => {
         if (cancelled) return;
         const list = (Array.isArray(result) ? result : []) as SignatureEntryData[];
         setSignatures(list);
-        if (list.some((sig) => isFileChangedMessage(sig.holeCheckError ?? ''))) markTabFromDiskCheck(activeTabId);
+        const issue = signaturesIssue(list);
+        setIssues(forTab, 'signatures', issue ? [{ severity: issue.tone, message: issue.title }] : []);
+        if (list.some((sig) => isFileChangedMessage(sig.holeCheckError ?? ''))) markTabFromDiskCheck(forTab);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setSignaturesError(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        setSignaturesError(msg);
+        setIssues(forTab, 'signatures', [{ severity: 'error', message: `Could not load signatures: ${msg}` }]);
       });
     return () => { cancelled = true; };
   }, [activeTabId]);
@@ -589,6 +597,7 @@ function DetailPanelInner() {
     if (!activeTabId || !isIndirect) {
       setReverseRefs([]);
       setReverseRefsUnavailable(false);
+      setReverseRefsError(null);
       setReverseRefsVisible(false);
       setReverseRefsLoaded(false);
       return;
@@ -599,6 +608,7 @@ function DetailPanelInner() {
     // does not flash the orphan empty state for non-orphan objects.
     setReverseRefs([]);
     setReverseRefsUnavailable(false);
+    setReverseRefsError(null);
     setReverseRefsVisible(true);
     setReverseRefsLoaded(false);
     let cancelled = false;
@@ -619,13 +629,11 @@ function DetailPanelInner() {
           setReverseRefsUnavailable(true);
           setReverseRefsLoaded(true);
         } else {
-          // Any other rejection: hide the section silently and log.
+          // Any other rejection: keep the section and show the message.
           setReverseRefs([]);
           setReverseRefsUnavailable(false);
-          setReverseRefsVisible(false);
-          setReverseRefsLoaded(false);
-          // eslint-disable-next-line no-console
-          console.warn('GetReverseRefs failed:', err);
+          setReverseRefsError(msg);
+          setReverseRefsLoaded(true);
         }
       });
     return () => { cancelled = true; };
@@ -848,7 +856,6 @@ function DetailPanelInner() {
           rootNode,
           rootChildren: rootChildren as TreeNode[] | null,
           reload: true,
-          warning: info.error || null,
         });
         showReloadToast(reloadedMessage(info.fileName));
         markTabFromDiskCheck(copy.tabId);
@@ -968,9 +975,6 @@ function DetailPanelInner() {
   // deliberate departure from the always-visible tabs, avoiding a permanently
   // empty tab).
   const showSignaturesTab = (signatures?.length ?? 0) > 0 || signaturesError !== null;
-  const signaturesTabIssue = signaturesError !== null
-    ? { tone: 'error' as const, title: `Could not load signatures: ${signaturesError}` }
-    : signaturesIssue(signatures ?? []);
   // A restored Signatures view waits for the list; once it resolves with no
   // signature fields the tab does not exist, so fall back to Object.
   useEffect(() => {
@@ -1065,6 +1069,7 @@ function DetailPanelInner() {
               onClick={() => changeDetailView('xref')}
             >
               {xrefLabel}
+              <SourceIssueMarker tabId={activeTabId} source="xref" />
             </button>
           </Tabs.Trigger>
           <Tabs.Trigger value="plaintext" asChild>
@@ -1075,6 +1080,7 @@ function DetailPanelInner() {
               onClick={() => changeDetailView('plaintext')}
             >
               Plain Text
+              <SourceIssueMarker tabId={activeTabId} source="plaintext" />
             </button>
           </Tabs.Trigger>
           <Tabs.Trigger value="embedded" asChild>
@@ -1085,6 +1091,7 @@ function DetailPanelInner() {
               onClick={() => changeDetailView('embedded')}
             >
               {embeddedLabel}
+              <SourceIssueMarker tabId={activeTabId} source="embedded" />
             </button>
           </Tabs.Trigger>
           <Tabs.Trigger value="metadata" asChild>
@@ -1095,6 +1102,7 @@ function DetailPanelInner() {
               onClick={() => changeDetailView('metadata')}
             >
               Metadata
+              <SourceIssueMarker tabId={activeTabId} source="metadata" />
             </button>
           </Tabs.Trigger>
           <Tabs.Trigger value="validate" asChild>
@@ -1105,6 +1113,7 @@ function DetailPanelInner() {
               onClick={() => changeDetailView('validate')}
             >
               Validate
+              <SourceIssueMarker tabId={activeTabId} source="validate" />
             </button>
           </Tabs.Trigger>
           <Tabs.Trigger value="diff" asChild>
@@ -1115,6 +1124,7 @@ function DetailPanelInner() {
               onClick={() => changeDetailView('diff')}
             >
               Diff
+              <SourceIssueMarker tabId={activeTabId} source="diff" />
             </button>
           </Tabs.Trigger>
           {showSignaturesTab && (
@@ -1126,13 +1136,7 @@ function DetailPanelInner() {
                 onClick={() => changeDetailView('signatures')}
               >
                 Signatures
-                {signaturesTabIssue && (
-                  <TabIssueMarker
-                    tone={signaturesTabIssue.tone}
-                    title={signaturesTabIssue.title}
-                    testid="tab-issue-signatures"
-                  />
-                )}
+                <SourceIssueMarker tabId={activeTabId} source="signatures" />
               </button>
             </Tabs.Trigger>
           )}
@@ -1363,6 +1367,7 @@ function DetailPanelInner() {
                     entries={reverseRefs}
                     selectedIconHint={selectedNodeIconHint}
                     indexUnavailable={reverseRefsUnavailable}
+                    loadError={reverseRefsError}
                   />
                 )}
                 </Fragment>

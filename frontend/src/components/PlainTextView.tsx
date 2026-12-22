@@ -26,6 +26,8 @@ import { markTabFromDiskCheck } from '../lib/diskCheck';
 import { useAppDispatch, useAppState } from '../hooks/useDocumentState';
 import { useFindBar } from '../hooks/useFindBar';
 import { FindBar } from './FindBar';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues } from '../lib/documentIssues';
 import type { Match } from '../lib/findMatches';
 
 /** Plain Text payload mirroring `pdfcore.PlainTextDocument`. */
@@ -172,6 +174,7 @@ export function PlainTextView({ tabId, active }: PlainTextViewProps) {
         inFlightRef.current = false;
         loadPromiseRef.current = null;
         const doc = result as PlainTextDocumentData;
+        setIssues(tabIdAtFetch, 'plaintext', []);
         dataRef.current = doc;
         loadStateRef.current = 'ready';
         setData(doc);
@@ -189,22 +192,26 @@ export function PlainTextView({ tabId, active }: PlainTextViewProps) {
         const isCancel =
           (err instanceof Error && err.name === 'CancelError') || /cancel/i.test(msg);
         if (isCancel) {
+          setIssues(tabIdAtFetch, 'plaintext', []);
           loadStateRef.current = 'cancelled';
           setLoadState('cancelled');
           setCancelling(false);
         } else if (isFileChangedMessage(msg)) {
           // The backend refused bytes from a file that changed since Open:
           // show the reload hint and mark the tab from a fresh disk check.
+          setIssues(tabIdAtFetch, 'plaintext', []);
           loadStateRef.current = 'error';
           setError(FILE_CHANGED_MESSAGE);
           setLoadState('error');
           markTabFromDiskCheck(tabIdAtFetch);
         } else if (isFileBusyMessage(msg)) {
           // Another app holds a lock on the file: show the busy hint.
+          setIssues(tabIdAtFetch, 'plaintext', []);
           loadStateRef.current = 'error';
           setError(FILE_BUSY_MESSAGE);
           setLoadState('error');
         } else {
+          setIssues(tabIdAtFetch, 'plaintext', [{ severity: 'error', message: `Could not load the plain text: ${msg}` }]);
           loadStateRef.current = 'error';
           setError(msg);
           setLoadState('error');
@@ -433,9 +440,9 @@ export function PlainTextView({ tabId, active }: PlainTextViewProps) {
   if (loadState === 'error') {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-sm">
-        <div className="text-error" data-testid="plain-text-error">
+        <ProblemCallout tone="error" testid="plain-text-error">
           {error}
-        </div>
+        </ProblemCallout>
         <button
           type="button"
           data-testid="plain-text-load-cta"

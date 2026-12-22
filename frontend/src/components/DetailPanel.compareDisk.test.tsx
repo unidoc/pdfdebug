@@ -55,6 +55,7 @@ const b = vi.hoisted(() => ({
   GetDiskStatus: vi.fn(),
   DiffDocuments: vi.fn(),
   OpenFileDialog: vi.fn(),
+  GetDocumentProblems: vi.fn(),
 }));
 
 vi.mock('../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', () => ({
@@ -66,6 +67,7 @@ vi.mock('../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', 
   GetDiskStatus: (...a: unknown[]) => b.GetDiskStatus(...a),
   DiffDocuments: (...a: unknown[]) => b.DiffDocuments(...a),
   OpenFileDialog: (...a: unknown[]) => b.OpenFileDialog(...a),
+  GetDocumentProblems: (...a: unknown[]) => b.GetDocumentProblems(...a),
   GetObjectDetail: vi.fn().mockResolvedValue(null),
   GetContentStream: vi.fn(),
   GetImageData: vi.fn(),
@@ -183,6 +185,7 @@ beforeEach(() => {
   b.GetTreeRoot.mockResolvedValue(catalogNode);
   b.GetChildren.mockResolvedValue([]);
   b.DiffDocuments.mockResolvedValue(identicalDiff);
+  b.GetDocumentProblems.mockResolvedValue([]);
   resetDiskStatusStore();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 0, 12, 18, 0));
@@ -222,6 +225,19 @@ describe('compare with the file on disk', () => {
 
     await waitFor(() => expect(b.DiffDocuments).toHaveBeenCalledWith(t.a, t.disk));
     expect(screen.getByTestId('detail-tab-diff')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('the disk copy opened on the right is not checked for document problems', async () => {
+    const t = ids();
+    mount();
+    open(t.a, t.pathA);
+    b.GetDiskStatus.mockResolvedValue(diskStatusOf('current'));
+    b.OpenFile.mockResolvedValue(diskDoc(t.disk, t.pathA));
+
+    emit('document:compare-active');
+
+    await waitFor(() => expect(b.DiffDocuments).toHaveBeenCalledWith(t.a, t.disk));
+    expect(b.GetDocumentProblems).not.toHaveBeenCalledWith(t.disk);
   });
 
   test('the compare menu event with no document open does nothing', () => {
@@ -456,7 +472,7 @@ describe('reload from the Diff header', () => {
     expect(state.tabs.map((x) => x.tabId)).toEqual([t.a]);
   });
 
-  test('the promoted copy\'s parse warning replaces the banner in one dispatch', async () => {
+  test('the promoted copy\'s parse warning goes to the document problems check, not the warning banner', async () => {
     const t = ids();
     mount();
     open(t.a, t.pathA);
@@ -468,7 +484,8 @@ describe('reload from the Diff header', () => {
     fireEvent.click(await screen.findByTestId('diff-reload'));
 
     await waitFor(() => expect(state.activeTabId).toBe(t.disk));
-    expect(state.documentWarning).toBe('This PDF has structural errors. Some objects may display incorrectly.');
+    expect(state.documentWarning).toBeNull();
+    expect(b.GetDocumentProblems).toHaveBeenCalledWith(t.disk);
   });
 
   test('a file picked with Compare with another PDF gets no header Reload', async () => {

@@ -20,6 +20,8 @@ import { Validate } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice
 import { extractErrorMessage } from '../lib/extractErrorMessage';
 import { clearValidateRequest, useValidateRequest } from '../lib/pdfcpuCheck';
 import { SMALL_BUTTON } from './buttonStyles';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues } from '../lib/documentIssues';
 
 /** One structural problem, mirroring `pdfcore.Problem`. */
 export interface ValidateProblem {
@@ -218,6 +220,16 @@ function RulesChecked({
   );
 }
 
+/** Number of rules in result that could not be evaluated. */
+function notEvaluatedCount(result: ValidateResult | null): number {
+  return (result?.rules ?? []).filter((r) => !r.evaluated).length;
+}
+
+/** Summary text for n rules that could not be evaluated. */
+function notEvaluatedText(n: number): string {
+  return n === 1 ? '1 rule could not be evaluated' : `${n} rules could not be evaluated`;
+}
+
 /**
  * Document-level structural-validation panel. Self-contained: it runs the
  * chosen profile against `tabId` on demand and renders the grouped result.
@@ -299,12 +311,15 @@ export function ValidateView({
     Validate(runTabId, runProfile)
       .then((res: unknown) => {
         if (!current()) return;
+        const unevaluated = notEvaluatedCount(res as ValidateResult);
+        setIssues(runTabId, 'validate', unevaluated > 0 ? [{ severity: 'warning', message: notEvaluatedText(unevaluated) }] : []);
         save(runTabId, { result: res as ValidateResult });
         if (shown()) setResult(res as ValidateResult);
       })
       .catch((err: unknown) => {
         if (!current()) return;
         const msg = extractErrorMessage(err);
+        setIssues(runTabId, 'validate', [{ severity: 'error', message: `Could not run the checks: ${msg}` }]);
         save(runTabId, { error: msg });
         if (shown()) setError(msg);
       })
@@ -352,6 +367,7 @@ export function ValidateView({
             setProfile(e.target.value);
             setResult(null);
             setError(null);
+            if (tabId) setIssues(tabId, 'validate', []);
             if (tabId)
               save(tabId, {
                 profile: e.target.value,
@@ -386,9 +402,15 @@ export function ValidateView({
 
       <div className="flex-1 min-h-0 overflow-auto p-3">
         {error && (
-          <div className="text-error text-sm" data-testid="validate-error">
+          <ProblemCallout tone="error" testid="validate-error">
             {error}
-          </div>
+          </ProblemCallout>
+        )}
+
+        {!error && result && notEvaluatedCount(result) > 0 && (
+          <ProblemCallout tone="warning" testid="validate-issues" className="mb-2">
+            {notEvaluatedText(notEvaluatedCount(result))}
+          </ProblemCallout>
         )}
 
         {!error && result && result.problems.length === 0 && (

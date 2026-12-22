@@ -59,6 +59,7 @@ type inspectorAPI interface {
 	GetDocumentMetadata(tabID string) (*pdfcore.DocumentMetadata, error)
 	GetEncryptionSummary(tabID string) (*pdfcore.EncryptionSummary, error)
 	GetSignatures(tabID string) (*pdfcore.SignatureList, error)
+	DocumentProblems(tabID string) ([]pdfcore.DocumentProblem, error)
 	Validate(tabID, profile string) (*pdfcore.ValidationResult, error)
 	DiffDocuments(leftTabID, rightTabID string) (*pdfcore.DiffResult, error)
 	TabIDs() []string
@@ -601,6 +602,19 @@ func (s *PDFService) GetEncryptionSummary(tabID string) (*pdfcore.EncryptionSumm
 	func() {
 		defer recoverRuntimePanic("GetEncryptionSummary", &err)
 		result, err = s.inspector.GetEncryptionSummary(tabID)
+	}()
+	return result, err
+}
+
+// GetDocumentProblems returns the document-wide problems of the document in
+// tabID: the open's structural warning, a root /Count that disagrees with the
+// page leaves, and page-tree entries that are not pages. Empty when none.
+func (s *PDFService) GetDocumentProblems(tabID string) ([]pdfcore.DocumentProblem, error) {
+	var result []pdfcore.DocumentProblem
+	var err error
+	func() {
+		defer recoverRuntimePanic("GetDocumentProblems", &err)
+		result, err = s.inspector.DocumentProblems(tabID)
 	}()
 	return result, err
 }

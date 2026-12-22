@@ -223,7 +223,11 @@ func openFileAndEmitWithWarning(svc pdfOpener, emitter eventEmitter, path string
 		}
 		children, err := s.GetChildren(docInfo.TabID, "root")
 		if err != nil {
-			log.Printf("warning: failed to get root children for tab %s: %v", docInfo.TabID, err)
+			_ = s.CloseDocument(docInfo.TabID)
+			a.Emit(eventDocumentError, map[string]any{
+				"message": err.Error(),
+			})
+			return
 		}
 		payload := map[string]any{
 			"tabId":        docInfo.TabID,
@@ -234,15 +238,10 @@ func openFileAndEmitWithWarning(svc pdfOpener, emitter eventEmitter, path string
 			"rootNode":     root,
 			"rootChildren": children,
 		}
-		warnings := make([]string, 0, 2)
-		if docInfo.Error != "" {
-			warnings = append(warnings, docInfo.Error)
-		}
+		// The structural warning in docInfo.Error is reported by
+		// GetDocumentProblems; only the caller's advisory rides on the open.
 		if ew != "" {
-			warnings = append(warnings, ew)
-		}
-		if len(warnings) > 0 {
-			payload["warning"] = strings.Join(warnings, " ")
+			payload["warning"] = ew
 		}
 		a.Emit(eventDocumentOpened, payload)
 		if r, ok := s.(recentRecorder); ok {

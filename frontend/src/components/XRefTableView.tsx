@@ -10,6 +10,8 @@ import { extractErrorMessage } from '../lib/extractErrorMessage';
 import { useWindowedRows } from '../hooks/useWindowedRows';
 import { useSpanFind, substringSpanMatcher, type FindSpan, type SpanMatch } from '../hooks/useSpanFind';
 import { FindBar } from './FindBar';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues } from '../lib/documentIssues';
 import { renderHighlightedText, type ObjectFindContext } from './DetailShared';
 
 /** One row in the XREF table, mirroring `pdfcore.XRefEntry`. */
@@ -176,6 +178,7 @@ export function XRefTableView({ tabId, active, onNavigate, onLoaded, findCaseSen
       .then((result: unknown) => {
         if (cancelled) return;
         const table = result as XRefTableData;
+        setIssues(tabId, 'xref', []);
         dataRef.current = table;
         setData(table);
         setLoading(false);
@@ -184,7 +187,9 @@ export function XRefTableView({ tabId, active, onNavigate, onLoaded, findCaseSen
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        setIssues(tabId, 'xref', [{ severity: 'error', message: `Could not load the xref table: ${msg}` }]);
+        setError(msg);
         setLoading(false);
         inFlightRef.current = false;
       });
@@ -391,8 +396,10 @@ export function XRefTableView({ tabId, active, onNavigate, onLoaded, findCaseSen
 
   if (error) {
     return (
-      <div className="p-3 text-error text-sm" data-testid="xref-error">
-        {error}
+      <div className="p-3">
+        <ProblemCallout tone="error" testid="xref-error">
+          {error}
+        </ProblemCallout>
       </div>
     );
   }

@@ -17,9 +17,12 @@ import {
   findDisplayId,
   findNode,
   updateNodeChildren,
+  useExpandFailures,
   useLazyChildren,
   type TreeNodeData,
 } from './treeRows';
+import { ProblemCallout } from './ProblemCallout';
+import { extractErrorMessage } from '../lib/extractErrorMessage';
 import { ROW_MENU_TREE, ROW_MENU_TREE_WITH_REF, useRowContextMenu, type RowMenuActionName } from './navigatorHooks';
 
 /** Per-tab tree state cache entry. */
@@ -164,6 +167,9 @@ export function TreePanel() {
   const treeMounted = dimensions.width > 0 && dimensions.height > 0 && treeData.length > 0;
   const treeReady = treeMounted && hasSize;
 
+  const expandFailures = useExpandFailures('structure', activeTabId);
+  const { onLoaded: expandLoaded } = expandFailures;
+
   // Navigate to a cross-reference target: fetch ancestor path, expand each
   // ancestor (including intermediate dict/arr nodes), scroll to the target,
   // select it, and flash-highlight briefly. Waits for treeReady, so a reveal
@@ -198,6 +204,8 @@ export function TreePanel() {
               treeDataCache.current[activeTabId] = { data: updated, openState: os };
             }
             setTreeData(updated);
+            // A row the reveal loaded no longer counts as a failed expand.
+            expandLoaded(activeTabId!, node.id);
           }
           treeRef.current?.open(node.id);
           return !cancelled;
@@ -273,13 +281,13 @@ export function TreePanel() {
         dispatch({ type: 'CLEAR_NAV_TARGET' });
       } catch (err: unknown) {
         if (cancelled) return;
-        dispatch({ type: 'NAV_ERROR', payload: { message: String(err) } });
+        dispatch({ type: 'NAV_ERROR', payload: { message: extractErrorMessage(err) } });
       }
     })();
 
     return () => { cancelled = true; };
     // treeDataRef is a stable useLatest ref; listed to satisfy exhaustive-deps.
-  }, [pendingNavTarget, activeTabId, treeReady, dispatch, treeDataRef]);
+  }, [pendingNavTarget, activeTabId, treeReady, dispatch, treeDataRef, expandLoaded]);
 
   // Auto-dismiss navError after 3 seconds
   useEffect(() => {
@@ -312,6 +320,8 @@ export function TreePanel() {
         return updated;
       });
     },
+    expandFailures.onError,
+    expandFailures.onLoaded,
   );
 
   /** Dispatch SELECT_NODE on single-node selection. Uses backendId for API calls. */
@@ -380,6 +390,11 @@ export function TreePanel() {
       <div className="px-3 py-1.5 text-sm font-medium text-text-secondary border-b border-border flex-shrink-0">
         Document Structure
       </div>
+      {expandFailures.message && (
+        <ProblemCallout tone="error" testid="tree-expand-error" className="m-2 flex-shrink-0">
+          {expandFailures.message}
+        </ProblemCallout>
+      )}
       <div
         ref={containerRef}
         className="h-full w-full relative flex-1 min-h-0"

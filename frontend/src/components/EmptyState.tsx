@@ -95,7 +95,6 @@ export function EmptyState({ hasDocument, onOpenFile }: EmptyStateProps) {
         dispatch({ type: 'OPENING_START', payload: { fileName } });
       }
 
-      let lastWarning: string | null = null;
       const openAll = async () => {
         for (let i = 0; i < paths.length; i++) {
           if (isBatch && cancelledRef.current) break;
@@ -118,7 +117,6 @@ export function EmptyState({ hasDocument, onOpenFile }: EmptyStateProps) {
             });
             // Awaited so Open Recent keeps the order the files opened in.
             await recordRecentFile(paths[i]);
-            if (result.warning) lastWarning = result.warning;
           } catch (err: unknown) {
             // Surface and keep iterating so one bad file does not block the rest.
             const msg = err instanceof Error ? err.message : String(err);
@@ -130,11 +128,6 @@ export function EmptyState({ hasDocument, onOpenFile }: EmptyStateProps) {
         await openAll();
       } finally {
         if (isBatch) dispatch({ type: 'BATCH_OPEN_COMPLETE' });
-        // SET_DOCUMENT_WARNING is a no-op when batchOpenCancelled is true,
-        // so the cancellation toast survives this dispatch.
-        if (lastWarning !== null) {
-          dispatch({ type: 'SET_DOCUMENT_WARNING', payload: { message: lastWarning } });
-        }
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

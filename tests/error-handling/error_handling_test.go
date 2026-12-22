@@ -330,23 +330,25 @@ func TestAppJsxEventWarningPropagation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Warning propagation via usePDFService.ts (EmptyState code path)
+// The structural warning reaches the frontend through the document problems
+// check that every opened tab starts, not through the open result.
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// usePDFService.ts OpenPDFResult has warning field.
-// ---------------------------------------------------------------------------
-
-func TestUsePDFServiceWarningField(t *testing.T) {
+func TestOpenedDocumentStartsDocumentProblemsCheck(t *testing.T) {
 	root := projectRoot(t)
-	path := filepath.Join(root, "frontend", "src", "hooks", "usePDFService.ts")
-	content, err := os.ReadFile(path)
+	opened, err := os.ReadFile(filepath.Join(root, "frontend", "src", "lib", "openedDocuments.ts"))
 	if err != nil {
-		t.Fatalf("cannot read usePDFService.ts: %v", err)
+		t.Fatalf("cannot read openedDocuments.ts: %v", err)
 	}
-	src := string(content)
-	if !strings.Contains(src, "warning") {
-		t.Fatalf("usePDFService.ts OpenPDFResult must have warning field")
+	if !strings.Contains(string(opened), "startDocumentProblemsCheck(doc.tabId)") {
+		t.Fatalf("openedDocuments.ts must start the document problems check for a new tab id")
+	}
+	issues, err := os.ReadFile(filepath.Join(root, "frontend", "src", "lib", "documentIssues.ts"))
+	if err != nil {
+		t.Fatalf("cannot read documentIssues.ts: %v", err)
+	}
+	if !strings.Contains(string(issues), "GetDocumentProblems(tabId)") {
+		t.Fatalf("documentIssues.ts must ask GetDocumentProblems for the tab's problems")
 	}
 }
 

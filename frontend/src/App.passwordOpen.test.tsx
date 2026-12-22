@@ -69,6 +69,7 @@ vi.mock('../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', () 
   CloseDocument: (...a: unknown[]) => bindings.CloseDocument(...a),
   GetDiskStatus: (...a: unknown[]) => bindings.GetDiskStatus(...a),
   Validate: vi.fn().mockResolvedValue({ profile: 'pdfcpu', summary: { errors: 0, warnings: 0, info: 0 }, problems: [], disclaimer: '', scope: '', rules: [] }),
+  GetDocumentProblems: vi.fn().mockResolvedValue([]),
   SetWatchedTabs: vi.fn().mockResolvedValue(undefined),
   GetObjectDetail: vi.fn(),
   GetContentStream: vi.fn(),

@@ -202,15 +202,6 @@ describe('reload leaves batch-open bookkeeping alone', () => {
     expect(state.documentWarning).toBeNull();
   });
 
-  test('a reload of the active tab shows the warning of the new parse', () => {
-    mount();
-    open('a1', '/docs/a.pdf');
-
-    open('a2', '/docs/a.pdf', { reload: true, warning: 'This PDF has structural errors. Some objects may display incorrectly.' });
-
-    expect(state.documentWarning).toBe('This PDF has structural errors. Some objects may display incorrectly.');
-  });
-
   test('a reload in the background keeps the active tab\'s warning', () => {
     mount();
     open('a1', '/docs/a.pdf');

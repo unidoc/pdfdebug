@@ -250,3 +250,21 @@ func TestOpenEncryptedFileThroughThePasswordDialog(t *testing.T) {
 		return err == nil && n > 0
 	})
 }
+
+func TestDocumentIssueBannerFollowsTheActiveDocument(t *testing.T) {
+	a := launch(t)
+	a.openFixtures("page-count-mismatch.pdf")
+
+	a.waitFor("the document issue banner", func() bool { return a.visible(`[data-testid="document-issue-banner"]`) })
+	var text string
+	a.mustJS(`const el = document.querySelector('[data-testid="document-issue-banner"] [data-testid="error-banner-message"]'); return el ? el.textContent : '';`, &text)
+	const want = "page-count-mismatch.pdf: Page tree has 2 page leaves but /Count says 3"
+	if text != want {
+		t.Fatalf("document issue banner text = %q, want %q", text, want)
+	}
+
+	a.openFixtures("minimal.pdf")
+	a.waitFor("the banner to go once the clean document is active", func() bool {
+		return strings.Contains(a.activeTabName(), "minimal.pdf") && a.count(`[data-testid="document-issue-banner"]`) == 0
+	})
+}

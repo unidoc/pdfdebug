@@ -5,10 +5,12 @@
  * change via React's key-based remount (DetailPanel passes key={selectedNodeId}).
  *
  * Renders the inbound-edge list, plus the banner shown when the reverse-ref
- * index is unavailable, which takes precedence over the other empty states.
+ * index is unavailable or the error callout shown when the fetch failed, both
+ * of which take precedence over the other empty states.
  */
 import { useState } from 'react';
 import { useAppDispatch } from '../hooks/useDocumentState';
+import { ProblemCallout } from './ProblemCallout';
 
 /** One inbound reference. Matches Go's pdfcore.ReverseRef. */
 export interface ReverseRefEntry {
@@ -28,6 +30,8 @@ export interface ReverseRefsSectionProps {
   selectedIconHint: string | null;
   /** When true, the index could not be built; render the unavailable banner only. */
   indexUnavailable: boolean;
+  /** Message of a failed fetch, other than an unavailable index; null when none. */
+  loadError?: string | null;
 }
 
 const COLLAPSE_THRESHOLD = 5;
@@ -48,6 +52,7 @@ function joinGlobalPath(parentPath: string, path: string): string {
 /**
  * Renders the Referenced by section. Empty-state priority order:
  *   1. indexUnavailable=true  -> banner ("Reverse-ref index unavailable...")
+ *      loadError set           -> error callout ("Could not load references: ...")
  *   2. entries empty + catalog -> "Document root (no incoming references)."
  *   3. entries empty (other)   -> orphan copy with dict-graph qualifier.
  *   4. entries non-empty       -> header with count + collapsible row list.
@@ -56,6 +61,7 @@ export function ReverseRefsSection({
   entries,
   selectedIconHint,
   indexUnavailable,
+  loadError = null,
 }: ReverseRefsSectionProps) {
   const dispatch = useAppDispatch();
   // Initial collapsed state derives from entries.length at mount time.
@@ -71,6 +77,16 @@ export function ReverseRefsSection({
         data-testid="reverse-refs-unavailable"
       >
         Reverse-ref index unavailable for this document.
+      </div>
+    );
+  }
+
+  if (loadError !== null) {
+    return (
+      <div className="border-t border-border p-3">
+        <ProblemCallout tone="error" testid="reverse-refs-error">
+          Could not load references: {loadError}
+        </ProblemCallout>
       </div>
     );
   }

@@ -3,6 +3,7 @@
  * decoded /P permissions and the role the open authenticated as, rendered
  * from a `pdfcore.EncryptionSummary`. The payload carries no password.
  */
+import { ProblemCallout } from './ProblemCallout';
 
 /** One /CF entry, mirroring `pdfcore.CryptFilter`. */
 interface CryptFilterData {
@@ -125,7 +126,7 @@ function summaryRows(s: EncryptionSummaryData): Row[] {
 export function EncryptionSection({ summary, error }: EncryptionSectionProps) {
   let body;
   if (error) {
-    body = <div className="text-error text-xs" data-testid="metadata-encryption-error">{error}</div>;
+    body = <ProblemCallout tone="error" testid="metadata-encryption-error">{error}</ProblemCallout>;
   } else if (!summary?.encrypted) {
     body = <div className="text-text-muted text-xs">Not encrypted</div>;
   } else {

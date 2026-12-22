@@ -39,6 +39,7 @@ vi.mock('@wailsio/runtime', () => ({
 const bindings = vi.hoisted(() => ({
   OpenFile: vi.fn(),
   Validate: vi.fn().mockResolvedValue({ profile: 'pdfcpu', summary: { errors: 0, warnings: 0, info: 0 }, problems: [], disclaimer: '', scope: '', rules: [] }),
+  GetDocumentProblems: vi.fn(),
   GetTreeRoot: vi.fn(),
   GetChildren: vi.fn(),
   CloseDocument: vi.fn(),
@@ -48,6 +49,7 @@ const bindings = vi.hoisted(() => ({
 vi.mock('../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', () => ({
   OpenFile: (...a: unknown[]) => bindings.OpenFile(...a),
   Validate: (...a: unknown[]) => bindings.Validate(...a),
+  GetDocumentProblems: (...a: unknown[]) => bindings.GetDocumentProblems(...a),
   GetTreeRoot: (...a: unknown[]) => bindings.GetTreeRoot(...a),
   GetChildren: (...a: unknown[]) => bindings.GetChildren(...a),
   CloseDocument: (...a: unknown[]) => bindings.CloseDocument(...a),
@@ -169,6 +171,7 @@ beforeEach(() => {
   bindings.CloseDocument.mockResolvedValue(undefined);
   bindings.GetTreeRoot.mockResolvedValue(catalogNode);
   bindings.GetChildren.mockResolvedValue([]);
+  bindings.GetDocumentProblems.mockResolvedValue([]);
   resetDiskStatusStore();
   probe.renders = 0;
   probe.state = null;
@@ -401,17 +404,21 @@ describe('reload outcome', () => {
     expect(pill.closest('[role="status"]')).not.toBeNull();
   });
 
-  test('a warning carried by the reloaded document is shown', async () => {
+  test('a structural warning of the reloaded document shows in the document issue banner', async () => {
     const t = ids();
+    const structural = 'This PDF has structural errors. Some objects may display incorrectly.';
+    bindings.GetDocumentProblems.mockImplementation((tabId: string) =>
+      Promise.resolve(tabId === t.fresh ? [{ code: 'parse-structural', severity: 'warning', message: structural }] : []),
+    );
     render(<App />);
     deliverOpen(t.a, t.pathA);
-    mockOpenResult(t.fresh, t.pathA, 1, 'This PDF has structural errors. Some objects may display incorrectly.');
+    mockOpenResult(t.fresh, t.pathA, 1, structural);
 
     act(() => emitEvent('document:reload-active'));
 
-    await waitFor(() =>
-      expect(screen.getByTestId('error-banner')).toHaveTextContent('This PDF has structural errors. Some objects may display incorrectly.'),
-    );
+    // ErrorBanner is mocked here; the file name prefix comes from the document issue banner.
+    await waitFor(() => expect(screen.getByTestId('error-banner')).toHaveTextContent(`a.pdf: ${structural}`));
+    expect(screen.getAllByTestId('error-banner')).toHaveLength(1);
   });
 
   test.each([

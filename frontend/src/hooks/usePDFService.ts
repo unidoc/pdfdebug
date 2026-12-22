@@ -76,7 +76,6 @@ export interface OpenPDFResult {
   fileSize: number;
   rootNode: TreeNode | null;
   rootChildren: TreeNode[] | null;
-  warning: string | null;
 }
 
 /**
@@ -158,7 +157,6 @@ async function withTree(docInfo: OpenedDocumentInfo): Promise<OpenPDFResult> {
     fileSize: docInfo.fileSize,
     rootNode,
     rootChildren,
-    warning: docInfo.error || null,
   };
 }
 

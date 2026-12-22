@@ -63,6 +63,7 @@ const bindings = vi.hoisted(() => ({
 
 vi.mock('../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', () => ({
   Validate: (...a: unknown[]) => bindings.Validate(...a),
+  GetDocumentProblems: vi.fn().mockResolvedValue([]),
   OpenFile: (...a: unknown[]) => bindings.OpenFile(...a),
   GetTreeRoot: (...a: unknown[]) => bindings.GetTreeRoot(...a),
   GetChildren: (...a: unknown[]) => bindings.GetChildren(...a),

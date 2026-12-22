@@ -4,10 +4,12 @@
  * is rendered as PLAIN TEXT only (never injected as HTML) in a read-only,
  * scrollable, bounded region; Info fields render as a key/value block.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { GetDocumentMetadata, GetEncryptionSummary } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js';
 import { extractErrorMessage } from '../lib/extractErrorMessage';
 import { EncryptionSection, type EncryptionSummaryData } from './EncryptionSection';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues, type Issue } from '../lib/documentIssues';
 
 /** Document metadata payload, mirroring `pdfcore.DocumentMetadata`. */
 interface DocumentMetadataData {
@@ -49,6 +51,15 @@ export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProp
   const [error, setError] = useState<string | null>(null);
   const [encryption, setEncryption] = useState<EncryptionResult | null>(null);
   const encryptionRequested = useRef('');
+  // The last issues each fetch reported, per tab id; the metadata source
+  // gets their union for that tab.
+  const parts = useRef(new Map<string, Record<'metadata' | 'encryption', Issue[]>>());
+
+  const report = useCallback((forTab: string, part: 'metadata' | 'encryption', issues: Issue[]) => {
+    const tabParts = { ...(parts.current.get(forTab) ?? { metadata: [], encryption: [] }), [part]: issues };
+    parts.current.set(forTab, tabParts);
+    setIssues(forTab, 'metadata', [...tabParts.metadata, ...tabParts.encryption]);
+  }, []);
 
   useEffect(() => {
     setData(null);
@@ -62,14 +73,17 @@ export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProp
       .then((result: unknown) => {
         if (cancelled) return;
         const md = result as DocumentMetadataData;
+        report(tabId, 'metadata', md?.warning ? [{ severity: 'warning', message: md.warning }] : []);
         setData({ info: md?.info ?? {}, xmp: md?.xmp ?? '', warning: md?.warning ?? '' });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        report(tabId, 'metadata', [{ severity: 'error', message: `Could not load the metadata: ${msg}` }]);
+        setError(msg);
       });
     return () => { cancelled = true; };
-  }, [tabId]);
+  }, [tabId, report]);
 
   // Not cancelled when the tab goes inactive, so a fetch in flight still
   // lands. A response for a tab id other than the last one requested is
@@ -81,14 +95,18 @@ export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProp
     GetEncryptionSummary(forTab)
       .then((result: unknown) => {
         if (encryptionRequested.current !== forTab) return;
-        setEncryption({ tabId: forTab, summary: (result as EncryptionSummaryData | null) ?? null, error: null });
+        const summary = (result as EncryptionSummaryData | null) ?? null;
+        report(forTab, 'encryption', summary?.warning ? [{ severity: 'warning', message: summary.warning }] : []);
+        setEncryption({ tabId: forTab, summary, error: null });
       })
       .catch((err: unknown) => {
         if (encryptionRequested.current !== forTab) return;
         encryptionRequested.current = '';
-        setEncryption({ tabId: forTab, summary: null, error: extractErrorMessage(err) });
+        const msg = extractErrorMessage(err);
+        report(forTab, 'encryption', [{ severity: 'error', message: `Could not read the encryption dictionary: ${msg}` }]);
+        setEncryption({ tabId: forTab, summary: null, error: msg });
       });
-  }, [tabId, active]);
+  }, [tabId, active, report]);
 
   if (!tabId) {
     return (
@@ -110,7 +128,11 @@ export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProp
   );
 
   if (error) {
-    return withSection(<div className="p-3 text-error text-sm" data-testid="metadata-error">{error}</div>);
+    return withSection(
+      <div className="p-3">
+        <ProblemCallout tone="error" testid="metadata-error">{error}</ProblemCallout>
+      </div>
+    );
   }
   if (data === null) {
     return withSection(<div className="flex-1" data-testid="metadata-empty-initial" />);
@@ -136,7 +158,7 @@ export function DocumentMetadataView({ tabId, active }: DocumentMetadataViewProp
   return withSection(
     <div className="flex-1 p-3" data-testid="metadata-view">
       {data.warning && (
-        <div className="mb-3 text-error text-xs" data-testid="metadata-warning">{data.warning}</div>
+        <ProblemCallout tone="warning" testid="metadata-warning" className="mb-3">{data.warning}</ProblemCallout>
       )}
 
       {hasInfo && (

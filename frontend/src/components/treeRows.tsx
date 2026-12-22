@@ -11,6 +11,8 @@ import { BookOpen, FolderTree, FileText, FileCode, Image as ImageIcon, Type, typ
 import type { TreeNode } from '../hooks/useDocumentState';
 import { useLatest } from '../hooks/useLatest';
 import { clampDisplayValue, TREE_VALUE_RENDER_CAP } from '../lib/escapeDisplayValue';
+import { extractErrorMessage } from '../lib/extractErrorMessage';
+import { setIssues, type Issue, type IssueSource } from '../lib/documentIssues';
 import { ROW_IDLE, ROW_SELECTED, ROW_SELECTED_FILL } from './rowState';
 
 /**
@@ -209,16 +211,21 @@ export function useLazyLoad(activeTabId: string | null): {
  * expanded, through {@link useLazyLoad}. `getNode` finds a row by display id
  * in the current tab's data; `applyChildren` stores the fetched children for
  * the tab the request was made in. A failed fetch keeps children [] so the
- * row stays expandable and a retry refetches.
+ * row stays expandable and a retry refetches. `onError` and `onLoaded`, when
+ * given, hear about each fetch's outcome with the tab id it was made in.
  */
 export function useLazyChildren(
   tabId: string | null,
   getNode: (id: string) => TreeNodeData | null,
   applyChildren: (tabId: string, id: string, children: TreeNodeData[]) => void,
+  onError?: (tabId: string, rowId: string, err: unknown) => void,
+  onLoaded?: (tabId: string, rowId: string) => void,
 ): { loadingNodeId: string | null; toggle: (id: string) => Promise<void> } {
   const { loadingNodeId, load } = useLazyLoad(tabId);
   const getNodeRef = useLatest(getNode);
   const applyRef = useLatest(applyChildren);
+  const onErrorRef = useLatest(onError);
+  const onLoadedRef = useLatest(onLoaded);
 
   const toggle = useCallback(async (id: string) => {
     if (!tabId) return;
@@ -231,11 +238,69 @@ export function useLazyChildren(
       (children) => {
         const mapped = (children || []).filter((c): c is TreeNode => c !== null).map((c) => toTreeNodeData(c, node.id));
         applyRef.current(tabId, id, mapped);
+        onLoadedRef.current?.(tabId, id);
       },
+      (err) => onErrorRef.current?.(tabId, id, err),
     );
-  }, [tabId, getNodeRef, applyRef, load]);
+  }, [tabId, getNodeRef, applyRef, onErrorRef, onLoadedRef, load]);
 
   return { loadingNodeId, toggle };
+}
+
+/**
+ * Tracks the rows of each tab whose lazy expand failed and reports them to
+ * source as one error, "Could not expand N row(s): <first message>", together
+ * with the issues `otherIssues` returns for that tab. `message` is the expand
+ * error of `activeTabId` for the panel's callout, or null.
+ */
+export function useExpandFailures(
+  source: IssueSource,
+  activeTabId: string | null,
+  otherIssues?: (tabId: string) => Issue[],
+): {
+  message: string | null;
+  onError: (tabId: string, rowId: string, err: unknown) => void;
+  onLoaded: (tabId: string, rowId: string) => void;
+  report: (tabId: string) => void;
+} {
+  const failed = useRef(new Map<string, Map<string, string>>());
+  const [, setVersion] = useState(0);
+  const otherRef = useLatest(otherIssues);
+
+  const expandMessage = (tabId: string | null): string | null => {
+    const rows = tabId ? failed.current.get(tabId) : undefined;
+    if (!rows || rows.size === 0) return null;
+    const first = rows.values().next().value as string;
+    return `Could not expand ${rows.size} ${rows.size === 1 ? 'row' : 'rows'}: ${first}`;
+  };
+
+  const report = useCallback((tabId: string) => {
+    const issues = [...(otherRef.current?.(tabId) ?? [])];
+    const msg = expandMessage(tabId);
+    if (msg) issues.push({ severity: 'error', message: msg });
+    setIssues(tabId, source, issues);
+  }, [source, otherRef]);
+
+  const onError = useCallback((tabId: string, rowId: string, err: unknown) => {
+    const rows = new Map(failed.current.get(tabId));
+    rows.delete(rowId);
+    rows.set(rowId, extractErrorMessage(err));
+    failed.current.set(tabId, rows);
+    setVersion((v) => v + 1);
+    report(tabId);
+  }, [report]);
+
+  const onLoaded = useCallback((tabId: string, rowId: string) => {
+    const rows = failed.current.get(tabId);
+    if (!rows?.has(rowId)) return;
+    const next = new Map(rows);
+    next.delete(rowId);
+    failed.current.set(tabId, next);
+    setVersion((v) => v + 1);
+    report(tabId);
+  }, [report]);
+
+  return { message: expandMessage(activeTabId), onError, onLoaded, report };
 }
 
 /** Recursively find a node by ID and replace its children immutably. */

@@ -17,6 +17,7 @@ import { EmptyState } from './components/EmptyState'
 import { MainLayout } from './components/MainLayout'
 import { ErrorBanner } from './components/ErrorBanner'
 import { PdfcpuBanner } from './components/PdfcpuBanner'
+import { DocumentIssueBanner } from './components/DocumentIssueBanner'
 import { TabBar } from './components/TabBar'
 import { BatchOpenDialog } from './components/BatchOpenDialog'
 import { AboutDialog } from './components/AboutDialog'
@@ -201,9 +202,8 @@ function AppContent() {
           rootNode: result.rootNode,
           rootChildren: result.rootChildren,
         })
-        const warning = [result.warning, extraWarning].filter(Boolean).join(' ')
-        if (warning) {
-          dispatch({ type: 'SET_DOCUMENT_WARNING', payload: { message: warning } })
+        if (extraWarning) {
+          dispatch({ type: 'SET_DOCUMENT_WARNING', payload: { message: extraWarning } })
         }
         await recordRecentFile(path)
       } catch (err) {
@@ -504,6 +504,7 @@ function AppContent() {
           onDismiss={() => dispatch({ type: 'DISMISS_WARNING' })}
         />
       )}
+      {activeTab && <DocumentIssueBanner tabId={activeTab.tabId} fileName={activeTab.fileName} />}
       {tabs.length > 0 && <TabBar />}
       {/* relative: the pdfcpu banner overlays this container's corner and
           takes no layout space. */}

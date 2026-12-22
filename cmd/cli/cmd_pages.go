@@ -60,29 +60,10 @@ func writePagesDump(stdout, stderr io.Writer, index []*pdfcore.PageIndexEntry, p
 		writeJSONError(stderr, fmt.Sprintf("failed to write output: %v", err))
 		return 2
 	}
-	if msg := pageCountDisagreement(index, pageCount); msg != "" {
+	if msg := pdfcore.PageCountDisagreement(index, pageCount); msg != "" {
 		writeJSONWarning(stderr, msg)
 	}
 	return 0
-}
-
-// pageCountDisagreement returns a warning when the number of page leaves in
-// index differs from pageCount (the root /Count), or "" when they agree. A
-// pageCount of 0 means /Count was 0 or could not be read.
-func pageCountDisagreement(index []*pdfcore.PageIndexEntry, pageCount int) string {
-	leaves := 0
-	for _, e := range index {
-		if e.PageNum > 0 {
-			leaves++
-		}
-	}
-	if leaves == pageCount {
-		return ""
-	}
-	if pageCount == 0 {
-		return fmt.Sprintf("page tree has %d page leaves but /Count is 0 or unreadable", leaves)
-	}
-	return fmt.Sprintf("page tree has %d page leaves but /Count says %d", leaves, pageCount)
 }
 
 // printPagesPlain renders the page index as an aligned table, one row per

@@ -572,8 +572,10 @@ export function SignaturesView({
   const shownError = fetchError || error;
   if (shownError) {
     return (
-      <div className="p-3 text-error text-sm" data-testid="signatures-error">
-        {shownError}
+      <div className="p-3">
+        <ProblemCallout tone="error" testid="signatures-error">
+          {shownError}
+        </ProblemCallout>
       </div>
     );
   }
