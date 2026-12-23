@@ -40,6 +40,32 @@ func TestCIWorkflowVetsTheMCPTaggedCodeOnEveryLeg(t *testing.T) {
 	}
 }
 
+// The step runs the command and nothing else, so its exit code decides. The
+// environment prefix is part of it: without it the vet checks the runner's own
+// platform.
+func TestCIWorkflowTypeChecksTheLinuxBuildOnMacOS(t *testing.T) {
+	const command = "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags purego ./..."
+	check := stepIndexByPredicate(t, func(m map[string]interface{}) bool {
+		run, _ := m["run"].(string)
+		return strings.TrimSpace(run) == command
+	})
+	if check < 0 {
+		t.Fatalf("ci.yml has no step that runs exactly `%s`", command)
+	}
+	step := jobSteps(t)[check].(map[string]interface{})
+	if cond, _ := step["if"].(string); cond != "" && cond != "runner.os == 'macOS'" {
+		t.Errorf("step %q has if: %q, want it to run on the macOS leg", step["name"], cond)
+	}
+	// main.go embeds frontend/dist, so the vet needs the frontend built first.
+	build := stepIndexByPredicate(t, func(m map[string]interface{}) bool {
+		run, _ := m["run"].(string)
+		return strings.Contains(run, "npm run build --prefix frontend")
+	})
+	if build < 0 || check < build {
+		t.Errorf("step %q (%d) must run after the frontend build (%d)", step["name"], check, build)
+	}
+}
+
 func TestCIWorkflowRunsTheMCPTaggedUnitTestsOnEveryLeg(t *testing.T) {
 	steps := stepsRunning(t, "go test -tags mcp -run 'DialogQueue|InstanceIdentity' ./internal/pdfservice/ .")
 	if len(steps) == 0 {

@@ -58,7 +58,22 @@ func TestGateScriptAcceptsNoGuiAlongsideOtherFlags(t *testing.T) {
 }
 
 func TestGateScriptRunsTheTaggedChecksAndTheGUISuite(t *testing.T) {
-	script := readRepoFile(t, "scripts/test-all.sh")
+	const linuxTypeCheck = "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags purego ./..."
+	var code []string
+	typeChecked := false
+	for _, line := range strings.Split(readRepoFile(t, "scripts/test-all.sh"), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			code = append(code, line)
+		}
+		// The whole line, so that nothing after the command can hide a failure.
+		if strings.TrimSpace(line) == linuxTypeCheck {
+			typeChecked = true
+		}
+	}
+	if !typeChecked {
+		t.Errorf("scripts/test-all.sh has no line that is exactly %q", linuxTypeCheck)
+	}
+	script := strings.Join(code, "\n")
 	for _, want := range []string{
 		"go vet -tags mcp,guimcp ./...",
 		"go test -tags mcp -run 'DialogQueue|InstanceIdentity' ./internal/pdfservice/ .",

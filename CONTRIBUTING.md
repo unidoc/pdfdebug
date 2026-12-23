@@ -12,7 +12,7 @@ See [README.md#build-from-source](./README.md#build-from-source) for the canonic
 |---|---|---|
 | Go | 1.27.x | `go.mod` (1.27.4 or later, for the `net/http` fix in GO-2026-6859) |
 | Node.js | 20.x LTS | `.github/workflows/ci.yml` |
-| Wails v3 CLI | `v3.0.0` | `go.mod` require block |
+| Wails v3 CLI | `v3.1.0` | `go.mod` require block |
 | golangci-lint | v2.14.0 | `.github/workflows/ci.yml` |
 | create-dmg | Homebrew (macos-latest) | macOS release DMG packaging only; installed by `release.yml` via `brew install create-dmg` |
 
@@ -24,6 +24,15 @@ See [README.md#build-from-source](./README.md#build-from-source) for the canonic
 ### Task aliases
 
 `task dev` is a shortcut for `wails3 dev` (see `Taskfile.yml`).
+
+### Updating Wails
+
+`scripts/bump-wails.sh vX.Y.Z` moves every Wails pin to one release: the Go module, the CLI version in both workflows, `@wailsio/runtime`, this file, the README and the version contract test. It runs on macOS and Linux and takes releases only, no nightlies. If it stops halfway, run it again. The rest is by hand:
+
+- Read the release notes of every version in between.
+- Read the `go.mod` diff for new modules, and update the list in `tests/dependency-updates` if indirect ones changed.
+- Install the CLI with `go install github.com/wailsapp/wails/v3/cmd/wails3@vX.Y.Z`, then run `wails3 generate bindings -clean=true` and compare `frontend/bindings/` with a copy made before. The directory is git-ignored, so `git diff` shows nothing.
+- Add a line to `CHANGELOG.md`.
 
 ## Running Tests
 
@@ -108,7 +117,7 @@ To register a running instance with Claude Code, optionally: `claude mcp add --t
 
 ### Interactive use
 
-`WAILS_MCP=1 wails3 dev` runs the dev server with the MCP server compiled in. Set the variable on that one command and nowhere else. If it stays in your shell environment, every later `wails3 build` adds the tag to a production build and fails on the guard (`wails3 package` and `wails3 task` ignore it). A `wails3 dev` session with MCP and a `guictl` instance cannot run at once, for the same lock reason.
+`WAILS_MCP=1 wails3 dev` runs the dev server with the MCP server compiled in. Set the variable on that one command and nowhere else. If it stays in your shell environment, every later `wails3 build` or `wails3 package` adds the tag to a production build and fails on the guard (`wails3 task` ignores the variable). A `wails3 dev` session with MCP and a `guictl` instance cannot run at once, for the same lock reason.
 
 The server binds to `127.0.0.1` and needs no token. Leave `WAILS_MCP_HOST` unset; a non-loopback `WAILS_MCP_HOST` requires `WAILS_MCP_TOKEN`, and this project never uses either.
 

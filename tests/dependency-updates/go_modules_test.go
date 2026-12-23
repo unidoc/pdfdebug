@@ -39,8 +39,7 @@ func TestModulesAtTargetVersions(t *testing.T) {
 		{"github.com/hhrutter/tiff", "v1.0.8", true},
 		{"github.com/coder/websocket", "v1.8.15", true},
 		{"github.com/godbus/dbus/v5", "v5.2.4", true},
-		{"github.com/mattn/go-colorable", "v0.1.16", true},
-		{"github.com/mattn/go-isatty", "v0.0.24", true},
+		{"github.com/ebitengine/purego", "v0.11.1", true},
 		// pdfcpu's own requires, at pdfcpu's minimums.
 		{"github.com/mattn/go-runewidth", "v0.0.31", true},
 		{"github.com/xdg-go/stringprep", "v1.0.4", true},
@@ -66,6 +65,8 @@ func TestDroppedModulesAreGone(t *testing.T) {
 		"github.com/hhrutter/" + "lzw",
 		"github.com/hhrutter/pkcs7",
 		"github.com/kr/pretty",
+		"github.com/mattn/go-colorable",
+		"github.com/mattn/go-isatty",
 		"github.com/pkg/errors",
 		"github.com/rogpeppe/go-internal",
 		"gopkg.in/check.v1",
@@ -78,7 +79,7 @@ func TestDroppedModulesAreGone(t *testing.T) {
 }
 
 func TestDirectRequiresAreExactlyTheApprovedSet(t *testing.T) {
-	want := []string{
+	requireModuleSet(t, false, []string{
 		"github.com/adrg/xdg",
 		"github.com/google/uuid",
 		"github.com/pdfcpu/pdfcpu",
@@ -87,16 +88,38 @@ func TestDirectRequiresAreExactlyTheApprovedSet(t *testing.T) {
 		"golang.org/x/mod",
 		"golang.org/x/sys",
 		"golang.org/x/term",
-	}
+	})
+}
+
+func TestIndirectRequiresAreExactlyTheApprovedSet(t *testing.T) {
+	requireModuleSet(t, true, []string{
+		"github.com/clipperhouse/uax29/v2",
+		"github.com/coder/websocket",
+		"github.com/ebitengine/purego",
+		"github.com/go-ole/go-ole",
+		"github.com/godbus/dbus/v5",
+		"github.com/hhrutter/tiff",
+		"github.com/mattn/go-runewidth",
+		"github.com/xdg-go/stringprep",
+		"go.yaml.in/yaml/v3",
+		"golang.org/x/crypto",
+		"golang.org/x/text",
+	})
+}
+
+// requireModuleSet compares the direct or indirect go.mod requires with want,
+// which is sorted.
+func requireModuleSet(t *testing.T, indirect bool, want []string) {
+	t.Helper()
 	var got []string
 	for module, r := range goModRequires(t) {
-		if !r.indirect {
+		if r.indirect == indirect {
 			got = append(got, module)
 		}
 	}
 	sort.Strings(got)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("direct requires:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("requires with indirect = %v:\n%s\nwant:\n%s", indirect, strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

@@ -56,7 +56,7 @@ jobs:
 
       - name: Install Wails v3 CLI
         shell: bash
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
       - name: Wails doctor (Linux GTK4 stack)
         # Lists the GTK4 / WebKitGTK 6.0 packages the runner builds against.
@@ -101,6 +101,13 @@ jobs:
         # the plain vet and lint never see.
         shell: bash
         run: go vet -tags mcp,guimcp ./...
+
+      - name: Go vet (Linux type-check)
+        # Checks types only. Wails needs the purego tag to compile without cgo;
+        # the shipped Linux build uses cgo.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags purego ./...
 
       - name: Go test (mcp tag)
         shell: bash
