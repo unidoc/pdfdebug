@@ -13,6 +13,7 @@ import type { Dispatch, ReactNode } from 'react';
 import { AppProvider, useAppDispatch, useAppState, type AppAction, type AppState } from '../hooks/useDocumentState';
 import { MainLayout } from './MainLayout';
 import { armedRowMenu, clickRowMenuItem, rightClickRow } from './rowMenuTestUtils';
+import { resetDocumentIssuesStore } from '../lib/documentIssues';
 
 const RAIL_KEY = 'unidoc-pdf-debugger:left-rail';
 
@@ -206,8 +207,9 @@ function rail() {
   return lists[0];
 }
 
+// A destination whose source reported a problem is named "<label>, has problems".
 function tab(name: string) {
-  return within(rail()).getByRole('tab', { name });
+  return within(rail()).getByRole('tab', { name: (accessible) => accessible === name || accessible === `${name}, has problems` });
 }
 
 function panelFor(name: string) {
@@ -236,6 +238,7 @@ function jumpField(panel: HTMLElement) {
 }
 
 beforeEach(() => {
+  resetDocumentIssuesStore();
   (globalThis as Record<string, unknown>).ResizeObserver = MockResizeObserver;
   window.localStorage.removeItem(RAIL_KEY);
   mockGetPageIndex.mockReset().mockResolvedValue(entries);

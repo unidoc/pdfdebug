@@ -8,6 +8,7 @@ import { selectActiveLeftView, useAppDispatch, useAppState } from '../hooks/useD
 import { useLatest } from '../hooks/useLatest';
 import { getPlatformModifier } from '../lib/platform';
 import { LEFT_RAIL_DESTINATIONS } from './leftRailDestinations';
+import { markerFor, useIssues } from '../lib/documentIssues';
 
 /** DOM id of a destination's rail item. */
 export function leftRailTabId(id: string): string {
@@ -33,11 +34,19 @@ export function resolveLeftViewIndex(view: string): number {
  * the active tab's rail view, and selecting writes that tab only. Up/Down
  * (wrapping), Home and End move focus and select; a pointer click on the
  * active item toggles the left panel's collapse; keyboard activation and
- * Cmd/Ctrl+digit select and un-collapse, never collapse.
+ * Cmd/Ctrl+digit select and un-collapse, never collapse. A destination whose
+ * source has issues for the active tab shows a dot over its icon and its
+ * accessible name gains ", has problems".
  */
 export function LeftRail() {
   const state = useAppState();
-  const { leftPanelCollapsed } = state;
+  const { leftPanelCollapsed, activeTabId } = state;
+  // One subscription per rail source; the destination list is fixed.
+  const markers: Record<string, ReturnType<typeof markerFor>> = {
+    structure: markerFor(useIssues(activeTabId, 'structure')),
+    pages: markerFor(useIssues(activeTabId, 'pages')),
+    images: markerFor(useIssues(activeTabId, 'images')),
+  };
   const dispatch = useAppDispatch();
   const activeIndex = resolveLeftViewIndex(selectActiveLeftView(state));
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -101,6 +110,7 @@ export function LeftRail() {
           const Icon = dest.icon;
           const fill = active ? (leftPanelCollapsed ? 'bg-border-focus/5' : 'bg-border-focus/15') : '';
           const bar = active ? (leftPanelCollapsed ? 'bg-border-focus/40' : 'bg-border-focus') : 'bg-transparent';
+          const marker = markers[dest.id] ?? null;
           return (
             <button
               key={dest.id}
@@ -108,7 +118,8 @@ export function LeftRail() {
               type="button"
               role="tab"
               id={leftRailTabId(dest.id)}
-              aria-label={dest.label}
+              aria-label={marker ? `${dest.label}, has problems` : dest.label}
+              title={marker?.title}
               aria-selected={active}
               aria-controls={leftRailPanelId(dest.id)}
               aria-expanded={active ? !leftPanelCollapsed : undefined}
@@ -118,8 +129,16 @@ export function LeftRail() {
               className="relative flex flex-col items-center justify-center min-h-[54px] w-full px-[4px] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus"
             >
               <span aria-hidden="true" className={`absolute left-0 top-[8px] bottom-[8px] w-[3px] rounded-r ${bar}`} />
-              <span aria-hidden="true" className={`flex items-center justify-center w-[32px] h-[28px] rounded-[6px] ${fill}`}>
+              <span aria-hidden="true" className={`relative flex items-center justify-center w-[32px] h-[28px] rounded-[6px] ${fill}`}>
                 <Icon size={20} className={active ? 'text-text' : 'text-text-secondary'} />
+                {marker && (
+                  <span
+                    aria-hidden="true"
+                    data-testid={`rail-issue-${dest.id}`}
+                    data-tone={marker.tone}
+                    className={`disk-dot-in absolute top-0 right-0 h-1.5 w-1.5 rounded-full ring-1 ring-text-secondary ${marker.tone === 'error' ? 'bg-error' : 'bg-warning'}`}
+                  />
+                )}
               </span>
               <span className={`mt-[6px] text-[11px] leading-tight text-center break-words ${active ? 'text-text font-medium' : 'text-text/70'}`}>
                 {dest.label}

@@ -69,6 +69,7 @@ vi.mock('../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', () 
   CloseDocument: (...a: unknown[]) => bindings.CloseDocument(...a),
   GetDiskStatus: (...a: unknown[]) => bindings.GetDiskStatus(...a),
   Validate: vi.fn().mockResolvedValue({ profile: 'pdfcpu', summary: { errors: 0, warnings: 0, info: 0 }, problems: [], disclaimer: '', scope: '', rules: [] }),
+  GetDocumentProblems: vi.fn().mockResolvedValue([]),
   SetWatchedTabs: vi.fn().mockResolvedValue(undefined),
   GetObjectDetail: vi.fn(),
   GetContentStream: vi.fn(),
@@ -326,6 +327,21 @@ describe('Go-side open reporting password required', () => {
     await waitFor(() =>
       expect(screen.getByTestId('error-banner')).toHaveTextContent(
         'This PDF could not be opened. It uses an encryption method pdfdebug does not support.',
+      ),
+    );
+  });
+
+  test('a batch advisory on a failed open is shown after the error message', async () => {
+    render(<App />);
+
+    emitEvent('document:error', {
+      message: 'encrypted PDF: wrong password',
+      warning: '1 unsupported file could not be opened',
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('error-banner')).toHaveTextContent(
+        'This PDF could not be opened. The password is wrong. 1 unsupported file could not be opened',
       ),
     );
   });

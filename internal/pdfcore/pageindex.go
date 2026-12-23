@@ -41,11 +41,13 @@ func (ins *Inspector) GetPageIndex(tabID string) ([]*PageIndexEntry, error) {
 // own guard); leaves then holds the pages reached before the failure.
 // skipped is the first node error after which a subtree was not walked (too
 // deep, or its read failed), so pages under it may be missing; "" when none.
+// skippedRows counts the error rows of those subtrees.
 type pageTree struct {
-	entries []*PageIndexEntry
-	leaves  []*pageLeaf
-	err     error
-	skipped string
+	entries     []*PageIndexEntry
+	leaves      []*pageLeaf
+	err         error
+	skipped     string
+	skippedRows int
 }
 
 // pageTree returns the cached walk of d's page tree, building it on first
@@ -63,7 +65,7 @@ func (d *DocumentState) pageTree() (*pageTree, error) {
 		}); err != nil {
 			t.err = wrapPDFError(err)
 		}
-		t.entries, t.leaves, t.skipped = w.entries, w.leaves, w.skipped
+		t.entries, t.leaves, t.skipped, t.skippedRows = w.entries, w.leaves, w.skipped, w.skippedRows
 		return t, nil
 	})
 	return t, t.err
@@ -161,6 +163,8 @@ type pageWalker struct {
 	leaves []*pageLeaf
 	// skipped is the first error row of a subtree that was not walked.
 	skipped string
+	// skippedRows counts the error rows of subtrees that were not walked.
+	skippedRows int
 }
 
 // pageLeaf is one numbered page from the page-tree walk: its dictionary, its
@@ -213,10 +217,11 @@ func (w *pageWalker) walk() {
 	})
 }
 
-// skip adds the error row of a subtree that was not walked and records the
-// first one in w.skipped.
+// skip adds the error row of a subtree that was not walked, counts it and
+// records the first one in w.skipped.
 func (w *pageWalker) skip(ref *pdfcpu_types.IndirectRef, msg string) {
 	w.entries = append(w.entries, errorRow(ref, msg))
+	w.skippedRows++
 	if w.skipped == "" {
 		w.skipped = msg
 	}

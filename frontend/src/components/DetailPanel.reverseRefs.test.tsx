@@ -294,15 +294,13 @@ describe('index-unavailable sentinel surfaces the banner', () => {
     expect(screen.queryByText(/possible orphan/i)).not.toBeInTheDocument();
   });
 
-  test('non-sentinel rejection hides the section silently', async () => {
+  test('non-sentinel rejection shows the load error instead of the list', async () => {
     mockGetReverseRefs.mockRejectedValue(new Error('some other error'));
     renderDetailPanelFor('obj:0:3', 'page');
-    // Wait for the parsed view first so the fetch has had a chance to run.
-    await waitFor(() => {
-      expect(screen.getByText('/Type')).toBeInTheDocument();
-    });
-    // No banner, no orphan copy, no Referenced by header.
+    expect(await screen.findByTestId('reverse-refs-error')).toHaveTextContent('Could not load references: some other error');
+    // No unavailable banner, no orphan copy, no Referenced by header.
     expect(screen.queryByText(/Reverse-ref index unavailable/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/possible orphan/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Referenced by/)).not.toBeInTheDocument();
   });
 });

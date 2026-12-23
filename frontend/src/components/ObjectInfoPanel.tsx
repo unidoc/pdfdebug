@@ -10,6 +10,7 @@
 import { useState, useEffect, Fragment } from 'react';
 import { GetObjectSource } from '../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js';
 import { useAppState, useAppDispatch } from '../hooks/useDocumentState';
+import { extractErrorMessage } from '../lib/extractErrorMessage';
 
 /**
  * Indirect-ref scanner. Capture 1 is num, capture 2 is gen. Load-bearing
@@ -57,7 +58,7 @@ export function ObjectSourcePanel() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(String(err));
+          setError(extractErrorMessage(err));
         }
       });
     return () => { cancelled = true; };

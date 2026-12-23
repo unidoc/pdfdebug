@@ -19,9 +19,13 @@ import {
   findById,
   findDisplayId,
   updateNodeChildren,
+  useExpandFailures,
   useLazyChildren,
   type TreeNodeData,
 } from './treeRows';
+import { ProblemCallout } from './ProblemCallout';
+import { extractErrorMessage } from '../lib/extractErrorMessage';
+import type { Issue } from '../lib/documentIssues';
 
 /** One row of the backend page index (pdfcore.PageIndexEntry). */
 interface PageIndexEntry {
@@ -87,12 +91,28 @@ export function PagesPanel({ active }: LeftRailPanelProps) {
   const selectedNodeId = activeTab?.selectedNodeId ?? null;
   const selectedNodeIdRef = useLatest(selectedNodeId);
 
+  // The page index fetch error per tab, reported with the expand failures.
+  const fetchIssues = useRef(new Map<string, Issue>());
+  const expandFailures = useExpandFailures('pages', activeTabId, (tabId) => {
+    const issue = fetchIssues.current.get(tabId);
+    return issue ? [issue] : [];
+  });
+
   const { cache, entry, fetchError, bump } = useTabCache<PagesCache>(
     active,
     activeTabId,
     tabs.map((t) => t.tabId),
     async (tabId) => {
-      const entries = ((await GetPageIndex(tabId)) ?? []).filter((e): e is PageIndexEntry => e !== null);
+      let entries: PageIndexEntry[];
+      try {
+        entries = ((await GetPageIndex(tabId)) ?? []).filter((e): e is PageIndexEntry => e !== null);
+      } catch (err: unknown) {
+        fetchIssues.current.set(tabId, { severity: 'error', message: `Could not load the page index: ${extractErrorMessage(err)}` });
+        expandFailures.report(tabId);
+        throw err;
+      }
+      fetchIssues.current.delete(tabId);
+      expandFailures.report(tabId);
       return { entries, data: buildRows(entries), openState: {} };
     },
   );
@@ -139,6 +159,8 @@ export function PagesPanel({ active }: LeftRailPanelProps) {
       target.openState = deriveOpenState(target.data);
       bump();
     },
+    expandFailures.onError,
+    expandFailures.onLoaded,
   );
 
   // The row last selected here, so a page listed twice keeps the highlight
@@ -284,6 +306,11 @@ export function PagesPanel({ active }: LeftRailPanelProps) {
           <span className="text-xs font-normal text-text-muted">{pageTotal === 1 ? '1 page' : `${pageTotal} pages`}</span>
         )}
       </div>
+      {expandFailures.message && (
+        <ProblemCallout tone="error" testid="pages-expand-error" className="m-2 flex-shrink-0">
+          {expandFailures.message}
+        </ProblemCallout>
+      )}
       {countNote && (
         <div className="px-3 py-1 text-xs text-warning border-b border-border flex-shrink-0">{countNote}</div>
       )}
@@ -321,7 +348,7 @@ export function PagesPanel({ active }: LeftRailPanelProps) {
       >
         {!entry && fetchError === undefined && <div className="px-3 py-2 text-sm text-text-muted">Loading pages...</div>}
         {fetchError !== undefined && (
-          <div className="px-3 py-2 text-sm text-error">Could not load the page index: {fetchError}</div>
+          <ProblemCallout tone="error" testid="pages-error" className="m-2">Could not load the page index: {fetchError}</ProblemCallout>
         )}
         {entry && data && dimensions.width > 0 && dimensions.height > 0 && data.length > 0 && (
           <RowStateContext.Provider value={rowState}>

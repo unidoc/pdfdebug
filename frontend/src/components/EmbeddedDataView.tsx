@@ -17,6 +17,8 @@ import { extractErrorMessage } from '../lib/extractErrorMessage';
 import { formatBytes } from '../lib/formatBytes';
 import { ROW_SELECTED_FILL, TABLE_CELL_SELECTED_BAR, TABLE_ROW_IDLE } from './rowState';
 import { SMALL_BUTTON } from './buttonStyles';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues } from '../lib/documentIssues';
 
 /** One embedded file, mirroring `pdfcore.EmbeddedFile`. */
 interface EmbeddedFileData {
@@ -70,6 +72,17 @@ function rowKey(f: EmbeddedFileData, index: number): string {
   return f.embeddedFileRef || f.filespecRef || `idx:${index}`;
 }
 
+/** Summary of how many embedded files carry a warning. */
+function embeddedSummary(n: number): string {
+  return n === 1 ? '1 embedded file could not be read completely' : `${n} embedded files could not be read completely`;
+}
+
+/** The embedded source's issues for a fetched list: one warning when any entry carries a warning. */
+function embeddedIssues(list: EmbeddedFileData[]) {
+  const n = list.filter((f) => f.warning).length;
+  return n > 0 ? [{ severity: 'warning' as const, message: embeddedSummary(n) }] : [];
+}
+
 /**
  * Document-level Embedded Data view. Eager-fetches on tabId change; data is
  * cached in component state for the document lifetime (tabId change resets).
@@ -80,6 +93,7 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const onLoadedRef = useRef(onLoaded);
   useEffect(() => { onLoadedRef.current = onLoaded; }, [onLoaded]);
@@ -91,6 +105,7 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
     setSelectedKey(null);
     setPreview(null);
     setSaveError(null);
+    setPreviewError(null);
   }, [tabId]);
 
   // Eager fetch on tabId change (cheap: walks already-parsed pdfcpu state).
@@ -101,12 +116,15 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
       .then((result) => {
         if (cancelled) return;
         const list = ((result?.files ?? []) as unknown) as EmbeddedFileData[];
+        setIssues(tabId, 'embedded', embeddedIssues(list));
         setFiles(list);
         onLoadedRef.current?.(list.length);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        setIssues(tabId, 'embedded', [{ severity: 'error', message: `Could not load the embedded files: ${msg}` }]);
+        setError(msg);
       });
     return () => { cancelled = true; };
   }, [tabId]);
@@ -121,6 +139,7 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
   useEffect(() => {
     setPreview(null);
     setSaveError(null);
+    setPreviewError(null);
     if (!selected || !selected.embeddedFileNodeId) return;
     if (!isTextLike(selected.subtype)) return;
     let cancelled = false;
@@ -136,7 +155,7 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setSaveError(extractErrorMessage(err));
+        setPreviewError(extractErrorMessage(err));
       });
     return () => { cancelled = true; };
   }, [selected, tabId]);
@@ -165,7 +184,11 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
     );
   }
   if (error) {
-    return <div className="p-3 text-error text-sm" data-testid="embedded-error">{error}</div>;
+    return (
+      <div className="p-3">
+        <ProblemCallout tone="error" testid="embedded-error">{error}</ProblemCallout>
+      </div>
+    );
   }
   if (files === null) {
     return <div className="h-full" data-testid="embedded-empty-initial" />;
@@ -178,8 +201,15 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
     );
   }
 
+  const warned = files.filter((f) => f.warning).length;
+
   return (
     <div className="h-full flex flex-col overflow-hidden" data-testid="embedded-view">
+      {warned > 0 && (
+        <ProblemCallout tone="warning" testid="embedded-issues" className="m-2 flex-shrink-0">
+          {embeddedSummary(warned)}
+        </ProblemCallout>
+      )}
       <div className="overflow-auto flex-shrink-0 max-h-72">
         <table className="w-full text-xs font-mono border-collapse">
           <thead>
@@ -203,7 +233,12 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
                   onClick={() => setSelectedKey(key)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedKey(key); } }}
                 >
-                  <td className={`px-2 py-1 text-left text-text ${isSel ? TABLE_CELL_SELECTED_BAR : ''}`}>{f.name || '-'}</td>
+                  <td className={`px-2 py-1 text-left text-text ${isSel ? TABLE_CELL_SELECTED_BAR : ''}`}>
+                    {f.name || '-'}
+                    {f.warning && (
+                      <span className="ml-1.5 text-warning font-bold" title={f.warning} data-testid={`embedded-row-warning-${key}`}>!</span>
+                    )}
+                  </td>
                   <td className="px-2 py-1 text-left text-text">{f.afRelationship || '-'}</td>
                   <td className="px-2 py-1 text-left text-text">{f.subtype || '-'}</td>
                   <td className="px-2 py-1 text-right text-text">{formatBytes(f.size)}</td>
@@ -231,8 +266,8 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
             {selected.modDate && (<><dt className="text-text-muted">ModDate</dt><dd className="text-text">{selected.modDate}</dd></>)}
           </dl>
 
-          {!selected.embeddedFileRef && (
-            <div className="mt-2 text-error text-xs" data-testid="embedded-entry-warning">
+          {(selected.warning || !selected.embeddedFileRef) && (
+            <div className="mt-2 text-warning text-xs" data-testid="embedded-entry-warning">
               {selected.warning || 'This filespec has no embedded-file stream.'}
             </div>
           )}
@@ -259,6 +294,10 @@ export function EmbeddedDataView({ tabId, active: _active, onNavigate, onLoaded 
           </div>
 
           {saveError && <div className="mt-2 text-error text-xs" data-testid="embedded-save-error">{saveError}</div>}
+
+          {previewError && (
+            <ProblemCallout tone="error" testid="embedded-preview-error" className="mt-3">{previewError}</ProblemCallout>
+          )}
 
           {selected.embeddedFileNodeId && isTextLike(selected.subtype) && preview !== null && (
             <pre

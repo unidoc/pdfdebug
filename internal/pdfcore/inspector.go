@@ -86,6 +86,10 @@ type DocumentState struct {
 	// against it and refuse bytes from a file that changed.
 	fingerprint FileFingerprint
 
+	// openWarning is the structural warning Open reported in
+	// DocumentInfo.Error, "" when none. Read-only after Open.
+	openWarning string
+
 	// pdfMu serializes pdfcpu access for this DocumentState. Acquired by every
 	// Inspector.GetX method that calls into pdfcpu, immediately after
 	// GetDocument returns. Methods that do NOT call pdfcpu (GetPlainText,
@@ -695,6 +699,7 @@ func (ins *Inspector) open(tabID, filePath, password string, supplied bool) (*Do
 		FileSize: fileSize,
 
 		fingerprint: fingerprint,
+		openWarning: warning,
 
 		streamCache: make(map[string]*ContentStreamData),
 

@@ -23,6 +23,8 @@ import type { LeftRailPanelProps } from './leftRailDestinations';
 import { ROW_MENU_REVEAL, useContainerSize, useRowContextMenu, useTabCache } from './navigatorHooks';
 import { ROW_IDLE, ROW_SELECTED } from './rowState';
 import { findById, RowStateContext, useLazyLoad } from './treeRows';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues, type Issue } from '../lib/documentIssues';
 
 /** One row of the backend image index (pdfcore.ImageIndexEntry). */
 interface ImageEntry {
@@ -128,6 +130,30 @@ interface ImagesCache {
   view: View;
   sort: Sort;
   openState: Record<View, Record<string, boolean>>;
+}
+
+// Summary of the images that carry a warning, or null when none does.
+function warningSummary(entries: ImageEntry[]): string | null {
+  const n = entries.filter((e) => e.warning).length;
+  if (n === 0) return null;
+  return n === 1 ? '1 image has a warning' : `${n} images have warnings`;
+}
+
+// The images source's issues for one tab: the index fetch failure, or else
+// the by-page fetch failure, the failed per-row page lists and the warnings.
+function imagesIssues(fetchError: string | undefined, entry: ImagesCache | undefined): Issue[] {
+  if (fetchError !== undefined) return [{ severity: 'error', message: `Could not load the image index: ${fetchError}` }];
+  if (!entry) return [];
+  const issues: Issue[] = [];
+  if (entry.groupsError !== null) issues.push({ severity: 'error', message: `Could not load the images by page: ${entry.groupsError}` });
+  const failed = Object.values(entry.pagesErrors);
+  if (failed.length > 0) {
+    const what = failed.length === 1 ? '1 image' : `${failed.length} images`;
+    issues.push({ severity: 'error', message: `Could not load the pages of ${what}: ${failed[0]}` });
+  }
+  const warnings = warningSummary(entry.entries);
+  if (warnings) issues.push({ severity: 'warning', message: warnings });
+  return issues;
 }
 
 const EMPTY_COPY =
@@ -394,8 +420,14 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
     activeTabId,
     tabs.map((t) => t.tabId),
     async (tabId) => {
-      const entries: ImageEntry[] = ((await GetImageIndex(tabId)) ?? []).filter((e) => e !== null);
-      return {
+      let entries: ImageEntry[];
+      try {
+        entries = ((await GetImageIndex(tabId)) ?? []).filter((e) => e !== null);
+      } catch (err: unknown) {
+        setIssues(tabId, 'images', imagesIssues(extractErrorMessage(err), undefined));
+        throw err;
+      }
+      const loaded: ImagesCache = {
         entries,
         fullPages: {},
         pagesErrors: {},
@@ -406,6 +438,8 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
         sort: 'firstUse',
         openState: { flat: {}, byPage: {} },
       };
+      setIssues(tabId, 'images', imagesIssues(undefined, loaded));
+      return loaded;
     },
   );
   const view: View = entry?.view ?? 'flat';
@@ -442,6 +476,7 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
       if (!target) return;
       const pages: PageRef[] = (result ?? []).filter((p) => p !== null);
       target.fullPages = { ...target.fullPages, [index]: pages };
+      setIssues(tabId, 'images', imagesIssues(undefined, target));
       bump();
     },
     (err) => {
@@ -449,6 +484,7 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
       const target = cache.current[tabId];
       if (!target) return;
       target.pagesErrors = { ...target.pagesErrors, [index]: extractErrorMessage(err) };
+      setIssues(tabId, 'images', imagesIssues(undefined, target));
       bump();
     },
   ), [load, cache, bump]);
@@ -541,7 +577,10 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
       })
       .finally(() => {
         const target = cache.current[tabId];
-        if (target) target.groupsLoading = false;
+        if (target) {
+          target.groupsLoading = false;
+          setIssues(tabId, 'images', imagesIssues(undefined, target));
+        }
         bump();
       });
   }
@@ -598,6 +637,11 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
           </>
         )}
       </div>
+      {entry && warningSummary(entry.entries) && (
+        <ProblemCallout tone="warning" testid="images-issues" className="m-2 flex-shrink-0">
+          {warningSummary(entry.entries)}
+        </ProblemCallout>
+      )}
       {entry && (
         <div className="px-3 py-1.5 border-b border-border flex-shrink-0 flex flex-wrap items-center gap-x-[16px] gap-y-[6px]">
           <div className="flex items-center gap-[4px]" role="group" aria-label="View">
@@ -623,7 +667,7 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
       >
         {!entry && fetchError === undefined && <div className="px-3 py-2 text-sm text-text-muted">Loading images...</div>}
         {fetchError !== undefined && (
-          <div className="px-3 py-2 text-sm text-error">Could not load the image index: {fetchError}</div>
+          <ProblemCallout tone="error" testid="images-error" className="m-2">Could not load the image index: {fetchError}</ProblemCallout>
         )}
         {entry && data !== null && data.length === 0 && (
           <div className="px-3 py-2 text-sm text-text-muted">{EMPTY_COPY}</div>
@@ -632,7 +676,7 @@ export function ImagesPanel({ active }: LeftRailPanelProps) {
           <div className="px-3 py-2 text-sm text-text-muted">Loading pages...</div>
         )}
         {entry && view === 'byPage' && entry.groupsError !== null && !entry.groupsLoading && (
-          <div className="px-3 py-2 text-sm text-error">Could not load the images by page: {entry.groupsError}</div>
+          <ProblemCallout tone="error" testid="images-by-page-error" className="m-2">Could not load the images by page: {entry.groupsError}</ProblemCallout>
         )}
         {entry && data && data.length > 0 && dimensions.width > 0 && dimensions.height > 0 && (
           <RowStateContext.Provider value={rowState}>

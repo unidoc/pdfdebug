@@ -25,6 +25,7 @@ import { parseQuery } from '../../lib/palette/parseQuery';
 import { rankResults } from '../../lib/palette/rankResults';
 import type { ObjectIndexEntry } from '../../types/palette';
 import { PaletteRow } from './PaletteRow';
+import { extractErrorMessage } from '../../lib/extractErrorMessage';
 
 const IDLE_MS = 50;
 
@@ -45,10 +46,23 @@ export function CommandPalette() {
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const lastInputChangeRef = useRef<number>(0);
 
-  // Lazy-fetch the index on first open per tab.
+  // The object index failure of the tab the palette was opened on, if any.
+  const [indexError, setIndexError] = useState<{ tabId: string; message: string } | null>(null);
+
+  // Lazy-fetch the index on first open per tab. A failure shows in the
+  // results area while the palette stays open on that tab; the next open
+  // asks again.
   useEffect(() => {
     if (!isOpen || !activeTabId) return;
-    void ensureIndex(activeTabId);
+    let current = true;
+    const tabId = activeTabId;
+    setIndexError(null);
+    ensureIndex(tabId).catch((err: unknown) => {
+      if (current) setIndexError({ tabId, message: extractErrorMessage(err) });
+    });
+    return () => {
+      current = false;
+    };
   }, [isOpen, activeTabId, ensureIndex]);
 
   // Reset transient state on open and capture the previously-focused element
@@ -221,8 +235,9 @@ export function CommandPalette() {
   // who type before the first GetObjectIndex response see a transient
   // "No matches" before real results render.
   const indexLoaded = index !== null;
-  const showNumericEmpty = indexLoaded && parsed.kind === 'numeric' && results.length === 0;
-  const showTypeEmpty = indexLoaded && parsed.kind === 'type' && results.length === 0;
+  const indexFailure = indexError && indexError.tabId === activeTabId ? indexError.message : null;
+  const showNumericEmpty = indexLoaded && !indexFailure && parsed.kind === 'numeric' && results.length === 0;
+  const showTypeEmpty = indexLoaded && !indexFailure && parsed.kind === 'type' && results.length === 0;
 
   return (
     <div
@@ -319,6 +334,15 @@ export function CommandPalette() {
                 testId="command-palette-row"
               />
             ))}
+          </div>
+        )}
+
+        {indexFailure !== null && (
+          <div
+            data-testid="command-palette-index-error"
+            className="px-3 py-2 text-xs text-error break-all"
+          >
+            Object index could not be loaded: {indexFailure}
           </div>
         )}
 

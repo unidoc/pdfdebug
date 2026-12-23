@@ -157,11 +157,10 @@ func (b batchEmitter) Emit(name string, data ...any) bool {
 
 // openFileAndEmitWithWarning opens a PDF, fetches the tree root + children,
 // and emits document:opened with the result. If extraWarning is non-empty,
-// it is appended to (or replaces) the per-document warning field in the
-// payload. A successful open is recorded in Open Recent when svc implements
-// recentRecorder. A failed open emits document:error with the message; when
-// the file needs a password it also carries passwordRequired and filePath so
-// the frontend can ask for one, plus extraWarning as warning when set. This lets callers piggyback advisory messages (e.g. "2
+// it is sent as the payload's warning. A successful open is recorded in Open Recent when svc implements
+// recentRecorder. A failed open emits document:error with the message and
+// extraWarning as warning when set; when the file needs a password it also
+// carries passwordRequired and filePath so the frontend can ask for one. This lets callers piggyback advisory messages (e.g. "2
 // unsupported files could not be opened") onto a document's open event so
 // the frontend handler dispatches SET_DOCUMENT_WARNING in the same tick as
 // the OPEN_DOCUMENT that would otherwise clear it -- guaranteeing the
@@ -198,17 +197,21 @@ func openFileAndEmitWithWarning(svc pdfOpener, emitter eventEmitter, path string
 	// passed as explicit parameters to document their lifetime.
 	go func(p, ew string, s pdfOpener, a eventEmitter, w *sync.WaitGroup) {
 		defer w.Done()
+		errorPayload := func(err error) map[string]any {
+			payload := map[string]any{"message": err.Error()}
+			if ew != "" {
+				payload["warning"] = ew
+			}
+			return payload
+		}
 		docInfo, err := s.OpenFile(p)
 		if err != nil {
-			payload := map[string]any{"message": err.Error()}
+			payload := errorPayload(err)
 			// The frontend asks for the password and opens the file itself,
 			// recording it in Open Recent on success.
 			if errors.Is(err, pdfcore.ErrEncryptedPDF) {
 				payload["passwordRequired"] = true
 				payload["filePath"] = p
-				if ew != "" {
-					payload["warning"] = ew
-				}
 			}
 			a.Emit(eventDocumentError, payload)
 			return
@@ -216,14 +219,14 @@ func openFileAndEmitWithWarning(svc pdfOpener, emitter eventEmitter, path string
 		root, err := s.GetTreeRoot(docInfo.TabID)
 		if err != nil {
 			_ = s.CloseDocument(docInfo.TabID)
-			a.Emit(eventDocumentError, map[string]any{
-				"message": err.Error(),
-			})
+			a.Emit(eventDocumentError, errorPayload(err))
 			return
 		}
 		children, err := s.GetChildren(docInfo.TabID, "root")
 		if err != nil {
-			log.Printf("warning: failed to get root children for tab %s: %v", docInfo.TabID, err)
+			_ = s.CloseDocument(docInfo.TabID)
+			a.Emit(eventDocumentError, errorPayload(err))
+			return
 		}
 		payload := map[string]any{
 			"tabId":        docInfo.TabID,
@@ -234,15 +237,10 @@ func openFileAndEmitWithWarning(svc pdfOpener, emitter eventEmitter, path string
 			"rootNode":     root,
 			"rootChildren": children,
 		}
-		warnings := make([]string, 0, 2)
-		if docInfo.Error != "" {
-			warnings = append(warnings, docInfo.Error)
-		}
+		// The structural warning in docInfo.Error is reported by
+		// GetDocumentProblems; only the caller's advisory rides on the open.
 		if ew != "" {
-			warnings = append(warnings, ew)
-		}
-		if len(warnings) > 0 {
-			payload["warning"] = strings.Join(warnings, " ")
+			payload["warning"] = ew
 		}
 		a.Emit(eventDocumentOpened, payload)
 		if r, ok := s.(recentRecorder); ok {

@@ -143,9 +143,8 @@ export interface AppState {
 /** Union of all actions the app reducer handles. */
 export type AppAction =
   // reload: a reload of an open tab; it skips the batch-open bookkeeping and
-  // leaves the open-in-progress state alone. warning: the reloaded parse's
-  // warning, shown when the reloaded tab is active.
-  | { type: 'OPEN_DOCUMENT'; payload: { tabId: string; fileName: string; filePath: string; pageCount?: number; rootNode: TreeNode | null; rootChildren: TreeNode[] | null; reload?: boolean; warning?: string | null } }
+  // leaves the open-in-progress state alone.
+  | { type: 'OPEN_DOCUMENT'; payload: { tabId: string; fileName: string; filePath: string; pageCount?: number; rootNode: TreeNode | null; rootChildren: TreeNode[] | null; reload?: boolean } }
   | { type: 'ACTIVATE_TAB'; payload: { tabId: string } }
   | { type: 'CLOSE_DOCUMENT'; payload: { tabId: string } }
   | { type: 'SELECT_NODE'; payload: { nodeId: string; label?: string; rawKey?: string; iconHint?: string; isHistoryNav?: boolean } }
@@ -286,11 +285,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
       // CLOSE_DOCUMENT-of-active-tab path).
       const activatedOtherTab = state.activeTabId !== activeTabId;
       if (isReload) {
-        // The reloaded parse's warning replaces the banner only when its tab is
-        // the active one; the batch-cancel note is never replaced.
+        // A reload of the active tab clears the warning; a background reload
+        // and the batch-cancel note leave it alone.
         const reloadWarning = reloadInBackground || state.batchOpenCancelled
           ? state.documentWarning
-          : action.payload.warning ?? null;
+          : null;
         return {
           ...state,
           tabs,

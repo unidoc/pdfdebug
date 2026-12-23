@@ -13,6 +13,8 @@ import { extractErrorMessage } from '../lib/extractErrorMessage';
 import { escapeDisplayValue } from '../lib/escapeDisplayValue';
 import { ROW_IDLE, ROW_SELECTED } from './rowState';
 import { SMALL_BUTTON } from './buttonStyles';
+import { ProblemCallout } from './ProblemCallout';
+import { setIssues } from '../lib/documentIssues';
 
 /** One node in the structural delta tree, mirroring `pdfcore.DiffNode`. */
 export interface DiffNodeData {
@@ -176,12 +178,15 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, o
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
 
+  // A pair change or unmount clears the Diff issues of the pair's left tab.
   useEffect(() => {
     livePairRef.current = pairKey;
+    const left = leftTabId;
     return () => {
       livePairRef.current = null;
+      setIssues(left, 'diff', []);
     };
-  }, [pairKey]);
+  }, [pairKey, leftTabId]);
 
   // Not cancelled when the view goes inactive: the result of a walk that
   // finishes on another tab is kept and shown on return.
@@ -197,6 +202,7 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, o
       .then((res: unknown) => {
         if (!settle()) return;
         fetchedPairRef.current = pairKey;
+        setIssues(leftTabId, 'diff', []);
         const r = res as DiffResultData;
         setResult(r);
         setError(null);
@@ -208,7 +214,9 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, o
       })
       .catch((err: unknown) => {
         if (!settle()) return;
-        setError(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        setIssues(leftTabId, 'diff', [{ severity: 'error', message: `Could not compare the documents: ${msg}` }]);
+        setError(msg);
       });
   }, [active, pairKey, leftTabId, rightTabId]);
 
@@ -330,9 +338,9 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, o
   if (error) {
     return (
       <div className="p-3 text-sm flex flex-col items-start gap-2">
-        <div className="text-error" data-testid="diff-error">
+        <ProblemCallout tone="error" testid="diff-error">
           {error}
-        </div>
+        </ProblemCallout>
         {closeButton}
       </div>
     );

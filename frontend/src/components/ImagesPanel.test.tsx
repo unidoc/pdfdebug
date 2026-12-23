@@ -14,6 +14,7 @@ import type { Dispatch, ReactNode } from 'react';
 import { AppProvider, useAppDispatch, useAppState, type AppAction, type AppState } from '../hooks/useDocumentState';
 import { MainLayout } from './MainLayout';
 import { armedRowMenu, clickRowMenuItem, rightClickRow } from './rowMenuTestUtils';
+import { resetDocumentIssuesStore } from '../lib/documentIssues';
 import { dispatchOpenedDocument } from '../lib/openedDocuments';
 
 const RAIL_KEY = 'unidoc-pdf-debugger:left-rail';
@@ -50,6 +51,7 @@ vi.mock('../../bindings/unidoc-pdf-debugger/internal/pdfservice/pdfservice.js', 
   GetTreeRoot: vi.fn(),
   GetChildren: (...args: unknown[]) => mockGetChildren(...args),
   Validate: vi.fn().mockResolvedValue({ problems: [] }),
+  GetDocumentProblems: vi.fn().mockResolvedValue([]),
   CloseDocument: vi.fn(),
   OpenFileDialog: vi.fn(),
   GetObjectDetail: (...args: unknown[]) => mockGetObjectDetail(...args),
@@ -326,8 +328,9 @@ function rail() {
   return lists[0];
 }
 
+// A destination whose source reported a problem is named "<label>, has problems".
 function tab(name: string) {
-  return within(rail()).getByRole('tab', { name });
+  return within(rail()).getByRole('tab', { name: (accessible) => accessible === name || accessible === `${name}, has problems` });
 }
 
 function panelFor(name: string) {
@@ -395,6 +398,7 @@ async function expand(user: ReturnType<typeof userEvent.setup>, row: HTMLElement
 }
 
 beforeEach(() => {
+  resetDocumentIssuesStore();
   (globalThis as Record<string, unknown>).ResizeObserver = MockResizeObserver;
   window.localStorage.removeItem(RAIL_KEY);
   mockGetImageIndex.mockReset().mockResolvedValue(entries);

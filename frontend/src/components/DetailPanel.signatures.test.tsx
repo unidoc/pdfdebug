@@ -21,6 +21,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { AppProvider, useAppDispatch, type AppAction } from '../hooks/useDocumentState';
 import { DetailPanel } from './DetailPanel';
+import { resetDocumentIssuesStore } from '../lib/documentIssues';
 
 vi.mock('allotment', () => {
   function Pane({ children }: { children: React.ReactNode }) {
@@ -122,6 +123,7 @@ const oneSignature = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetDocumentIssuesStore();
 });
 
 describe('DetailPanel Signatures tab', () => {

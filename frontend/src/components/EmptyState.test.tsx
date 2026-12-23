@@ -20,6 +20,7 @@ vi.mock(
     GetTreeRoot: vi.fn(),
     GetChildren: vi.fn(),
     Validate: vi.fn().mockResolvedValue({ problems: [] }),
+    GetDocumentProblems: vi.fn().mockResolvedValue([]),
     CloseDocument: vi.fn(),
     OpenFileDialog: vi.fn(),
   })
