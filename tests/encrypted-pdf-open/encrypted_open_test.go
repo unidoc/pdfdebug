@@ -332,6 +332,6 @@ func TestGUIBackendPasswordUnitTests(t *testing.T) {
 	runColocated(t, ".",
 		"TestGoSideOpen_PasswordRequiredAsksTheFrontend",
 		"TestGoSideOpen_PasswordRequiredKeepsTheBatchAdvisory",
-		"TestGoSideOpen_OtherErrorsCarryTheMessageOnly",
+		"TestGoSideOpen_OtherErrorsCarryTheMessageAndAdvisory",
 	)
 }
