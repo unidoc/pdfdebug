@@ -20,9 +20,9 @@ type DocumentProblem struct {
 // tabID, in order: the open's structural warning, a root /Count that
 // disagrees with the page leaves (only when there is no structural warning
 // and the walk reached every subtree),
-// and page-tree entries that are not pages. A page-tree walk that failed is
-// reported as a problem, not as an error. A clean document gives an empty
-// non-nil slice.
+// page-tree entries that are not pages, and a walk that skipped a subtree or
+// failed, each reported as a problem, not as an error. A clean document gives
+// an empty non-nil slice.
 func (ins *Inspector) DocumentProblems(tabID string) ([]DocumentProblem, error) {
 	doc, err := ins.GetDocument(tabID)
 	if err != nil {
@@ -43,7 +43,9 @@ func (ins *Inspector) DocumentProblems(tabID string) ([]DocumentProblem, error) 
 			problems = append(problems, DocumentProblem{Code: "page-count-mismatch", Severity: "warning", Message: strings.ToUpper(msg[:1]) + msg[1:]})
 		}
 	}
-	nonPages := 0
+	// Error rows of subtrees the walk did not enter are reported below as an
+	// incomplete read, not as entries that are not pages.
+	nonPages := -t.skippedRows
 	for _, e := range t.entries {
 		if e.PageNum == 0 && e.Err != "" {
 			nonPages++
@@ -53,6 +55,9 @@ func (ins *Inspector) DocumentProblems(tabID string) ([]DocumentProblem, error) 
 		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: "1 entry in the page tree is not a page"})
 	} else if nonPages > 1 {
 		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: fmt.Sprintf("%d entries in the page tree are not pages", nonPages)})
+	}
+	if t.skipped != "" {
+		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: "The page tree could not be read completely: " + t.skipped})
 	}
 	if walkErr != nil {
 		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: "The page tree could not be read completely: " + walkErr.Error()})

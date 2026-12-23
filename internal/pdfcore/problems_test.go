@@ -207,7 +207,7 @@ func TestPageCountDisagreement(t *testing.T) {
 	}
 }
 
-func TestDocumentProblemsSkippedSubtreeSuppressesTheCountComparison(t *testing.T) {
+func TestDocumentProblemsSkippedSubtreeIsAnIncompleteRead(t *testing.T) {
 	// Root (obj 2) lists page 3 and a /Pages chain deeper than the cap, so the
 	// walk cuts the chain and its page is never counted.
 	last := 3 + maxPageTreeDepth + 5
@@ -226,9 +226,43 @@ func TestDocumentProblemsSkippedSubtreeSuppressesTheCountComparison(t *testing.T
 	if err != nil {
 		t.Fatalf("DocumentProblems: %v", err)
 	}
-	want := []DocumentProblem{{Code: "page-tree-errors", Severity: "warning", Message: "1 entry in the page tree is not a page"}}
+	want := []DocumentProblem{{Code: "page-tree-errors", Severity: "warning", Message: fmt.Sprintf("The page tree could not be read completely: page tree deeper than %d levels; subtree not walked", maxPageTreeDepth)}}
 	if len(got) != len(want) || got[0] != want[0] {
-		t.Errorf("problems = %+v, want only the cut subtree %+v and no count comparison", got, want)
+		t.Errorf("problems = %+v, want only the incomplete read %+v and no count comparison", got, want)
+	}
+}
+
+func TestDocumentProblemsSkippedSubtreeAndNonPageAreReportedApart(t *testing.T) {
+	// Root (obj 2) lists page 3, a kid that is not a page (obj 4) and a
+	// /Pages chain deeper than the cap (from obj 5), which the walk cuts.
+	last := 5 + maxPageTreeDepth + 5
+	objs := []rawObj{
+		{1, rawCatalog},
+		{2, "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>"},
+		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"},
+		{4, "42"},
+	}
+	for n := 5; n < last; n++ {
+		objs = append(objs, rawObj{n, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", n+1)})
+	}
+	objs = append(objs, rawObj{last, "<< /Type /Page /MediaBox [0 0 200 200] >>"})
+	ins, _ := openParsedFile(t, "apart", rawPDF(objs...))
+
+	got, err := ins.DocumentProblems("apart")
+	if err != nil {
+		t.Fatalf("DocumentProblems: %v", err)
+	}
+	want := []DocumentProblem{
+		{Code: "page-tree-errors", Severity: "warning", Message: "1 entry in the page tree is not a page"},
+		{Code: "page-tree-errors", Severity: "warning", Message: fmt.Sprintf("The page tree could not be read completely: page tree deeper than %d levels; subtree not walked", maxPageTreeDepth)},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("problems = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("problem %d = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
 

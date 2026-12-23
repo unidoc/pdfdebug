@@ -157,8 +157,7 @@ func (b batchEmitter) Emit(name string, data ...any) bool {
 
 // openFileAndEmitWithWarning opens a PDF, fetches the tree root + children,
 // and emits document:opened with the result. If extraWarning is non-empty,
-// it is appended to (or replaces) the per-document warning field in the
-// payload. A successful open is recorded in Open Recent when svc implements
+// it is sent as the payload's warning. A successful open is recorded in Open Recent when svc implements
 // recentRecorder. A failed open emits document:error with the message and
 // extraWarning as warning when set; when the file needs a password it also
 // carries passwordRequired and filePath so the frontend can ask for one. This lets callers piggyback advisory messages (e.g. "2
