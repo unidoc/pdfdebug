@@ -236,8 +236,7 @@ func (w workspace) waitForURL(exited <-chan error) (string, error) {
 		select {
 		case err := <-exited:
 			code := 0
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
+			if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 				code = exitErr.ExitCode()
 			} else if err != nil {
 				return "", fmt.Errorf("wait for pdfdebug-mcp: %w\n%s", err, w.logTail())

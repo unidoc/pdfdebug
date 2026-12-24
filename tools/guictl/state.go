@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -171,9 +172,7 @@ func windowTools(tools []mcpclient.Tool) []string {
 // otherwise be picked while it is up.
 func withDefaultWindow(args map[string]any, takesWindow bool) map[string]any {
 	out := make(map[string]any, len(args)+1)
-	for k, v := range args {
-		out[k] = v
-	}
+	maps.Copy(out, args)
 	if _, given := out["window"]; takesWindow && !given {
 		out["window"] = guilaunch.MainWindow
 	}

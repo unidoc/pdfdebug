@@ -97,10 +97,7 @@ func (ins *Inspector) PageRenderInfo(tabID string, pageNum int, opts PageRenderO
 	// Optional recursive form walk. Seed the path-visited set with the page
 	// object so a form that references back to the page (degenerate) terminates.
 	if opts.FormsRecursive {
-		depth := opts.FormsDepth
-		if depth < 0 {
-			depth = 0
-		}
+		depth := max(opts.FormsDepth, 0)
 		if depth > maxFormWalkDepth {
 			depth = maxFormWalkDepth
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"unidoc-pdf-debugger/internal/pdfcore"
@@ -200,12 +201,7 @@ func diffNodeHasDelta(n *pdfcore.DiffNode) bool {
 	if n.Status != "unchanged" || n.Truncated {
 		return true
 	}
-	for _, c := range n.Children {
-		if diffNodeHasDelta(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(n.Children, diffNodeHasDelta)
 }
 
 // diffMarker maps a status to its plain-text delta marker.

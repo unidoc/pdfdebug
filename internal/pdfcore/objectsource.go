@@ -3,6 +3,7 @@ package pdfcore
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,9 +64,9 @@ func (ins *Inspector) GetObjectSource(tabID, nodeID string) (string, error) {
 	// object in the graph; only the trailer->catalog edge is excluded from
 	// reverse-refs, not the catalog itself from Object Source.
 	var (
-		num, gen     int
-		resolveID    = nodeID
-		isCatalogID  = nodeID == "root"
+		num, gen    int
+		resolveID   = nodeID
+		isCatalogID = nodeID == "root"
 	)
 	if isCatalogID {
 		if doc.PDFContext == nil || doc.PDFContext.XRefTable == nil || doc.PDFContext.XRefTable.Root == nil {
@@ -366,12 +367,7 @@ func isShortSimpleArray(arr pdfcpu_types.Array) bool {
 	if len(arr) > shortArrayElemThreshold {
 		return false
 	}
-	for _, elem := range arr {
-		if isContainer(elem) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(arr, isContainer)
 }
 
 // writeValue dispatches one value to the appropriate serializer. Containers

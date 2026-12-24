@@ -75,10 +75,7 @@ func scanAdobeMarker(raw []byte) (outcome string, transform int) {
 	if len(raw) < 4 || raw[0] != 0xFF || raw[1] != 0xD8 {
 		return AdobeMarkerUnparseable, 0
 	}
-	limit := len(raw)
-	if limit > maxJPEGMarkerScanBytes {
-		limit = maxJPEGMarkerScanBytes
-	}
+	limit := min(len(raw), maxJPEGMarkerScanBytes)
 
 	i := 2
 	for segments := 0; segments < maxJPEGMarkerSegments; segments++ {

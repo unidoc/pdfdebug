@@ -402,10 +402,7 @@ func (dc *diffContext) diffDict(path string, ld, rd pdfcpu_types.Dict, kind stri
 // strings, and those elements have no key of their own.
 func (dc *diffContext) diffArray(path string, la, ra pdfcpu_types.Array, binary bool, depth int, leftVisited, rightVisited map[string]bool) *DiffNode {
 	node := &DiffNode{Path: path, Kind: "array"}
-	n := len(la)
-	if len(ra) > n {
-		n = len(ra)
-	}
+	n := max(len(ra), len(la))
 	changed := false
 	for i := 0; i < n; i++ {
 		if dc.stopped() {
