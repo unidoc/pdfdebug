@@ -230,8 +230,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
         && inBatch
         && batchOpenCompleted >= state.batchOpenTotal;
       // Refresh the cancellation toast each time a file lands so events
-      // that arrive after BATCH_OPEN_COMPLETE update the displayed count. When not cancelled, OPEN_DOCUMENT clears the warning
-      // as before.
+      // that arrive after BATCH_OPEN_COMPLETE update the displayed count.
+      // When not cancelled, OPEN_DOCUMENT clears the warning as before.
       const documentWarning = cancelDidNothing
         ? null
         : state.batchOpenCancelled

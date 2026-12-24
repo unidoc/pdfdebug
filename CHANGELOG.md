@@ -31,6 +31,7 @@ All notable changes to UniDoc PDF Debugger are recorded here. Format follows Kee
 - When the CLI cannot parse a file, its JSON error keeps `"error":"malformed PDF: file is corrupt or invalid"` and adds the parser's reason in `"detail"`, so a refused file can be diagnosed without another tool. `diff` also names the file that failed in `"file"`
 - Wails v3.0.0 -> v3.2.0, for the Go module, the `wails3` CLI and `@wailsio/runtime`. On macOS, a window left on a second display with a higher scale than the main one should reopen there; it could open in the default position before. On Linux, Cut, Copy, Paste, Delete and Select All in the Edit menu run WebKit's own editing commands instead of page scripts, which Wails says cannot paste. On Windows, closing the window right after opening a file should keep that file in Open Recent, and the row context menus open with their corner at the pointer
 - Building from source needs Go 1.27.5 or later, for security fixes in `net/http` and `encoding/json` that the update check reaches. All Go modules move to their latest releases, `golang.org/x/crypto` v0.62.0 and `golang.org/x/image` v0.49.0 among them
+- The Diff header names the file picked as the right side (`Right: other.pdf`), with its full path in the tooltip. A long name is cut with an ellipsis
 
 ### Fixed
 

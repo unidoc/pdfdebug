@@ -3,10 +3,12 @@
  * and shown as the right side of the Diff inner tab, labelled with its disk
  * time. Over 500 MB asks first; a missing file parses nothing. Reload in the
  * Diff header promotes the compared copy to the tab without parsing again.
+ * A file picked as the right side is named in the header instead, with its
+ * full path as the tooltip.
  *
  * Entry points: the document:compare-active menu event and the stale note's
  * Compare button. Test ids: stale-note, diff-reload (Diff header Reload, only
- * for a disk copy), existing detail-tab-diff, diff-pick-error, diff-close.
+ * for a disk copy), diff-right-label, existing detail-tab-diff, diff-pick-error, diff-close.
  *
  * Run: cd frontend && npx vitest run src/components/DetailPanel.compareDisk.test.tsx
  */
@@ -487,19 +489,128 @@ describe('reload from the Diff header', () => {
     expect(state.documentWarning).toBeNull();
     expect(b.GetDocumentProblems).toHaveBeenCalledWith(t.disk);
   });
+});
 
-  test('a file picked with Compare with another PDF gets no header Reload', async () => {
+describe('a picked file on the right side', () => {
+  async function pick(doc: ReturnType<typeof diskDoc>) {
+    b.OpenFileDialog.mockResolvedValue([doc.filePath]);
+    b.OpenFile.mockResolvedValue(doc);
+    fireEvent.click(screen.getByTestId('detail-tab-diff'));
+    fireEvent.click(await screen.findByTestId('diff-pick-file'));
+    await waitFor(() => expect(b.DiffDocuments).toHaveBeenLastCalledWith(expect.anything(), doc.tabId));
+  }
+
+  // Close diff is also shown while the diff computes and is replaced once it
+  // loads, so wait for a control only the loaded header has.
+  async function closeDiff() {
+    await screen.findByTestId('diff-next-change');
+    fireEvent.click(screen.getByTestId('diff-close'));
+  }
+
+  test('is named in the header with its full path as tooltip, and gets no Reload', async () => {
     const t = ids();
     mount();
     open(t.a, t.pathA);
-    b.OpenFileDialog.mockResolvedValue(['/elsewhere/other.pdf']);
-    b.OpenFile.mockResolvedValue(diskDoc(t.disk, '/elsewhere/other.pdf'));
+
+    await pick({ ...diskDoc(t.disk, ''), fileName: 'other.pdf', filePath: 'C:\\docs\\other.pdf' });
+
+    const label = await screen.findByTestId('diff-right-label');
+    expect(label.textContent).toBe('Right: other.pdf');
+    expect(label.getAttribute('title')).toBe('C:\\docs\\other.pdf');
+    expect(screen.queryByTestId('diff-reload')).not.toBeInTheDocument();
+  });
+
+  test('a second pick after Close diff shows the second name and path', async () => {
+    const t = ids();
+    mount();
+    open(t.a, t.pathA);
+    await pick(diskDoc(`${t.disk}-first`, '/elsewhere/first.pdf'));
+    await closeDiff();
+
+    await pick(diskDoc(`${t.disk}-second`, '/other/second.pdf'));
+
+    const label = await screen.findByTestId('diff-right-label');
+    expect(label.textContent).toBe('Right: second.pdf');
+    expect(label.getAttribute('title')).toBe('/other/second.pdf');
+  });
+
+  test('Compare with File on Disk over a picked file replaces the name and tooltip with the on-disk label', async () => {
+    const t = ids();
+    mount();
+    open(t.a, t.pathA);
+    await pick(diskDoc(t.b, '/elsewhere/other.pdf'));
+    expect((await screen.findByTestId('diff-right-label')).textContent).toBe('Right: other.pdf');
+    b.GetDiskStatus.mockResolvedValue(diskStatusOf('changed'));
+    b.OpenFile.mockResolvedValue(diskDoc(t.disk, t.pathA));
+
+    emit('document:compare-active');
+
+    await waitFor(() => expect(screen.getByTestId('diff-right-label').textContent).toBe('Right: On disk (14:05)'));
+    expect(screen.getByTestId('diff-right-label')).not.toHaveAttribute('title');
+    expect(screen.getByTestId('diff-reload')).toBeInTheDocument();
+  });
+
+  test('a pick after a closed on-disk compare shows the picked name and no Reload', async () => {
+    const t = ids();
+    mount();
+    open(t.a, t.pathA);
+    b.GetDiskStatus.mockResolvedValue(diskStatusOf('changed'));
+    b.OpenFile.mockResolvedValue(diskDoc(t.disk, t.pathA));
+    emit('document:compare-active');
+    await closeDiff();
+
+    await pick(diskDoc(t.b, '/elsewhere/other.pdf'));
+
+    const label = await screen.findByTestId('diff-right-label');
+    expect(label.textContent).toBe('Right: other.pdf');
+    expect(label.getAttribute('title')).toBe('/elsewhere/other.pdf');
+    expect(screen.queryByTestId('diff-reload')).not.toBeInTheDocument();
+  });
+
+  test('after a document tab switch the Diff tab shows the picker and no label', async () => {
+    const t = ids();
+    mount();
+    open(t.b, t.pathB);
+    open(t.a, t.pathA);
+    await pick(diskDoc(t.disk, '/elsewhere/other.pdf'));
+    await screen.findByTestId('diff-next-change');
+
+    act(() => dispatch({ type: 'ACTIVATE_TAB', payload: { tabId: t.b } }));
+    fireEvent.click(screen.getByTestId('detail-tab-diff'));
+
+    expect(await screen.findByTestId('diff-pick')).toBeInTheDocument();
+    expect(screen.queryByTestId('diff-right-label')).not.toBeInTheDocument();
+  });
+
+  test('a cancelled dialog keeps the picker with no label and no error', async () => {
+    const t = ids();
+    mount();
+    open(t.a, t.pathA);
+    b.OpenFileDialog.mockResolvedValue([]);
 
     fireEvent.click(screen.getByTestId('detail-tab-diff'));
     fireEvent.click(await screen.findByTestId('diff-pick-file'));
 
-    await waitFor(() => expect(b.DiffDocuments).toHaveBeenCalledWith(t.a, t.disk));
-    expect(screen.queryByTestId('diff-reload')).not.toBeInTheDocument();
-    expect(screen.queryByText(/On disk \(/)).not.toBeInTheDocument();
+    await waitFor(() => expect(b.OpenFileDialog).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(b.OpenFile).not.toHaveBeenCalled();
+    expect(screen.getByTestId('diff-pick')).toBeInTheDocument();
+    expect(screen.queryByTestId('diff-pick-error')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('diff-right-label')).not.toBeInTheDocument();
+  });
+
+  test('a file that fails to open shows the pick error and no label', async () => {
+    const t = ids();
+    mount();
+    open(t.a, t.pathA);
+    b.OpenFileDialog.mockResolvedValue(['/elsewhere/broken.pdf']);
+    b.OpenFile.mockRejectedValue(new Error('malformed PDF: bad xref'));
+
+    fireEvent.click(screen.getByTestId('detail-tab-diff'));
+    fireEvent.click(await screen.findByTestId('diff-pick-file'));
+
+    expect(await screen.findByTestId('diff-pick-error')).toHaveTextContent('malformed PDF: bad xref');
+    expect(screen.getByTestId('diff-pick')).toBeInTheDocument();
+    expect(screen.queryByTestId('diff-right-label')).not.toBeInTheDocument();
   });
 });

@@ -216,6 +216,10 @@ function DetailPanelInner() {
   // replaces or clears diffRightTabId drops it too.
   const [diskCopy, setDiskCopy] = useState<DiskCopy | null>(null);
   const rightDiskCopy = diskCopy && diskCopy.tabId === diffRightTabId ? diskCopy : null;
+  // Set when the right side came from the file picker. Like diskCopy, it
+  // applies only while its tabId is the current right side.
+  const [pickedFile, setPickedFile] = useState<DocumentInfo | null>(null);
+  const rightPickedFile = pickedFile && pickedFile.tabId === diffRightTabId ? pickedFile : null;
   const [compareConfirm, setCompareConfirm] = useState<CompareConfirm | null>(null);
   // The right-side tab id promoted to the app tab by the Diff header Reload.
   // The cleanup effect skips closing it: the tab owns it now.
@@ -730,7 +734,7 @@ function DetailPanelInner() {
         const list = Array.isArray(paths) ? (paths as string[]) : [];
         if (list.length === 0) return; // cancelled
         return openFileOrAskPassword(list[0]).then((info: unknown) => {
-          const di = info as { tabId?: string } | null;
+          const di = info as DocumentInfo | null;
           if (!di?.tabId) return;
           // If the panel unmounted OR the active document changed while the
           // dialog/parse was in flight, the diffRightTabId cleanup effect does
@@ -738,6 +742,7 @@ function DetailPanelInner() {
           // the just-opened backend document here rather than leak it or bind
           // the diff against the wrong (now-inactive) baseline.
           if (mountedRef.current && activeTabIdRef.current === startTab) {
+            setPickedFile(di);
             setDiffRightTabId(di.tabId);
           } else {
             CloseDocument(di.tabId).catch(() => {});
@@ -1477,7 +1482,8 @@ function DetailPanelInner() {
               leftTabId={activeTabId ?? ''}
               rightTabId={diffRightTabId}
               active={shownView === 'diff'}
-              rightLabel={rightDiskCopy ? `On disk (${formatTimestamp(rightDiskCopy.diskModTime)})` : undefined}
+              rightLabel={rightDiskCopy ? `On disk (${formatTimestamp(rightDiskCopy.diskModTime)})` : rightPickedFile?.fileName}
+              rightTitle={rightPickedFile?.filePath}
               onReload={rightDiskCopy ? handlePromote : undefined}
               onClose={() => {
                 focusPickAfterCloseRef.current = true;

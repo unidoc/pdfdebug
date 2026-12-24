@@ -61,8 +61,10 @@ export interface DiffViewProps {
   active: boolean;
   /** Ends this comparison so another document can be picked. */
   onClose: () => void;
-  /** Label naming the right side, e.g. `On disk (14:05)`. */
+  /** Label naming the right side, e.g. `On disk (14:05)` or a file name. */
   rightLabel?: string;
+  /** Tooltip of the label, e.g. the file's full path. When set, a long label is cut with an ellipsis. */
+  rightTitle?: string;
   /** When set, the header shows Reload, which makes the right side the tab's document. */
   onReload?: () => void;
 }
@@ -155,7 +157,7 @@ function flatten(node: DiffNodeData, depth: number, expanded: Set<string>, out: 
  * one selection; the LEFT pane also owns expand/collapse. A Close diff button
  * in every state hands control back through onClose.
  */
-export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, onReload }: DiffViewProps) {
+export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, rightTitle, onReload }: DiffViewProps) {
   const [result, setResult] = useState<DiffResultData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -421,9 +423,15 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, o
         >
           Next change
         </button>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto grow flex items-center justify-end gap-2">
+          {/* A label with a tooltip takes only the width the buttons leave, so
+              a long file name never wraps them. One without wraps instead. */}
           {rightLabel && (
-            <span className="text-xs text-text-secondary" data-testid="diff-right-label">
+            <span
+              className={`text-xs text-text-secondary ${rightTitle ? 'w-0 grow truncate max-w-[320px] text-right' : ''}`}
+              title={rightTitle}
+              data-testid="diff-right-label"
+            >
               Right: {rightLabel}
             </span>
           )}
