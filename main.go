@@ -963,6 +963,9 @@ func main() {
 		DefaultContextMenuDisabled: true,
 		BackgroundColour:           application.NewRGB(248, 250, 252),
 		HTML:                       splash.Render(version),
+		// Lets the error pane's Close button send splash:close. The page is
+		// ours alone, and the event quits the app only after a failed start.
+		AllowSimpleEventEmit: true,
 		// WebKitGTK paints a new view late, so on Linux the splash shows only
 		// once its page has loaded (see the WindowLoadFinished handler below).
 		Hidden: runtime.GOOS == "linux",
@@ -987,9 +990,9 @@ func main() {
 	}
 
 	// splashFailed tracks whether the splash entered the failure
-	// (timeout) state. The flag is read by the splash WindowClosing
-	// listener below: if the user closes the splash error pane (via the
-	// Close button's window.close() or the OS), we terminate the app so
+	// (timeout) state. The flag is read by the splash:close and
+	// WindowClosing listeners below: if the user closes the splash error
+	// pane (via the Close button or the OS), we terminate the app so
 	// they are not left with a hidden main window stuck in cold-init.
 	// Tracked as an atomic.Bool because the timeout callback fires on a
 	// clock goroutine while WindowClosing fires on Wails' impl thread.
@@ -1012,9 +1015,8 @@ func main() {
 		},
 		// onTimeout: flag the failure state, emit splash:timeout so the
 		// splash inline JS reveals the pre-bundled error pane, and arm a
-		// 60s force-quit safety net for platforms where the Close
-		// button's window.close() does not propagate to WindowClosing
-		// (WKWebView / WebKitGTK on top-level windows). Event.Emit is
+		// 60s force-quit safety net for a splash page that never loaded
+		// and so has no working Close button. Event.Emit is
 		// goroutine-safe.
 		func() {
 			splashFailed.Store(true)
@@ -1027,14 +1029,16 @@ func main() {
 		},
 	)
 
-	// Close-to-quit: when the splash is closing after the failure
-	// timeout fired, terminate the app. The error pane's Close button
-	// calls JS window.close() which WebView2 maps to WM_CLOSE and Wails
-	// translates to a closing event. On platforms where JS close is a
-	// no-op the 60s force-quit timer above is the fallback. Without
-	// this handler the user could dismiss the splash on the failure
-	// path and be left with a hidden main webview that never finishes
-	// booting -- a worse hang than the splash itself.
+	// Close-to-quit: once the failure timeout has fired, the error pane's
+	// Close button (splash:close) and closing the splash from the OS both
+	// terminate the app. Otherwise the user would be left with a hidden
+	// main webview that never finishes booting -- a worse hang than the
+	// splash itself.
+	app.Event.On(eventSplashClose, func(_ *application.CustomEvent) {
+		if splashFailed.Load() {
+			app.Quit()
+		}
+	})
 	if splashWindow != nil {
 		splashWindow.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) {
 			if splashFailed.Load() {

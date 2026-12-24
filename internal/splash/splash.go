@@ -398,78 +398,19 @@ const splashHTMLTemplate = `<!DOCTYPE html>
   </div>
 </div>
 <script>
-  // The splash WebView loads its HTML via WebviewWindowOptions.HTML
-  // (loadHTMLString on macOS, NavigateToString on Windows), so the page
-  // has no baseURL and never fetches /wails/runtime.js. That means the
-  // full @wailsio/runtime module is NOT loaded here: window.wails.Events
-  // is undefined, and Wails-side app.Event.Emit() cannot reach a JS
-  // Events.On() listener that does not exist.
-  //
-  // Wails Go-side dispatch falls back to ExecJS that calls
-  //   if (window._wails && window._wails.dispatchWailsEvent) {
-  //     window._wails.dispatchWailsEvent(event);
-  //   }
-  // (see WebviewWindow.DispatchWailsEvent). The platform
-  // runtime.Core injection that fires after navigation completion sets
-  // window._wails to an object but does NOT define dispatchWailsEvent
-  // (that lives in @wailsio/runtime/src/events.ts which is never loaded
-  // for HTML-loaded windows). We define our own dispatchWailsEvent stub
-  // below so splash:dismiss (fade) and splash:timeout (error pane
-  // reveal) reach the splash. See the splash review notes for the full
-  // analysis.
-  //
-  // The Close button on the error pane cannot Events.Emit back to Go
-  // for the same reason. We instead use a hard signal: close the splash
-  // window. Go listens for WindowClosing on the splash window and, if
-  // the failure state was reached, calls app.Quit().
-  window._wails = window._wails || {};
-  var originalDispatch = window._wails.dispatchWailsEvent;
-  window._wails.dispatchWailsEvent = function (event) {
-    try {
-      if (event && event.name === 'splash:timeout') {
-        document.body.classList.add('splash-failed');
-      } else if (event && event.name === 'splash:dismiss') {
-        document.body.classList.add('splash-dismissing');
-      }
-    } catch (_) { /* swallow */ }
-    if (typeof originalDispatch === 'function') {
-      try { originalDispatch(event); } catch (_) { /* swallow */ }
-    }
-  };
-  // Wails gates WebviewWindow.ExecJS (and therefore Go-side
-  // DispatchWailsEvent) behind w.runtimeLoaded, which only flips true
-  // when JS sends the "wails:runtime:ready" invoke message. The full
-  // @wailsio/runtime module normally does that from its index.ts, but
-  // the splash WebView never loads it. Without the manual signal below
-  // every app.Event.Emit() to the splash is queued forever and the
-  // splash:dismiss / splash:timeout events never reach our dispatch
-  // stub. window._wails.invoke is installed by runtime.Core after
-  // NavigationCompleted, so we poll until it appears, then fire the
-  // ready signal exactly once. 50 tries x 100ms = 5s ceiling.
-  (function () {
-    var tries = 0;
-    var iv = setInterval(function () {
-      tries++;
-      if (window._wails && typeof window._wails.invoke === 'function') {
-        clearInterval(iv);
-        try { window._wails.invoke('wails:runtime:ready'); } catch (_) { /* swallow */ }
-      } else if (tries > 50) {
-        console.warn("splash: runtime-ready ping gave up after " + (tries * 100) + "ms", { tries: tries, elapsedMs: tries * 100, wailsShape: typeof window._wails === 'object' ? Object.keys(window._wails || {}) : null });
-        clearInterval(iv);
-      }
-    }, 100);
-  })();
-  var splashCloseBtn = document.getElementById('splashClose');
-  if (splashCloseBtn) {
-    splashCloseBtn.addEventListener('click', function () {
-      // window.close() is honoured by WebView2 on Windows and propagates
-      // to WM_CLOSE which Wails maps to WindowClosing. On WKWebView /
-      // WebKitGTK it is generally a no-op for top-level windows; Go's
-      // 60s force-quit timer armed alongside splash:timeout is the
-      // safety net there.
-      try { window.close(); } catch (_) { /* swallow */ }
-    });
-  }
+  // The page is loaded from a string, so it has no origin and cannot import
+  // /wails/runtime.js. window.wails.Events comes from the script Wails puts
+  // in front of the page for a window with AllowSimpleEventEmit; its Emit
+  // sends a bare event name to Go.
+  window.wails.Events.On('splash:timeout', function () {
+    document.body.classList.add('splash-failed');
+  });
+  window.wails.Events.On('splash:dismiss', function () {
+    document.body.classList.add('splash-dismissing');
+  });
+  document.getElementById('splashClose').addEventListener('click', function () {
+    window.wails.Events.Emit('splash:close');
+  });
 </script>
 </body>
 </html>`

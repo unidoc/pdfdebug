@@ -317,30 +317,18 @@ func TestSplashMinDisplayAndTimeoutConstants(t *testing.T) {
 	}
 }
 
-// The runtime-ready ping give-up branch must emit a single diagnostic
-// console.warn before clearInterval. The test layer cannot execute the inline
-// JS, so it grep-asserts the diagnostic SOURCE is present in Render() output:
-// the warn message fragment and the wailsShape payload key.
-//
-// The give-up branch is the `else if (tries > 50)` block; both fragments
-// appear in the rendered HTML template.
-func TestSplashRuntimeReadyGiveUpEmitsDiagnostic(t *testing.T) {
+// The page talks to Go only through window.wails.Events, which Wails puts in
+// front of the page for a window with AllowSimpleEventEmit.
+func TestSplashPageUsesWailsEvents(t *testing.T) {
 	html := Render("0.0.0")
-
-	// The give-up warn message. specifies the rendered text fragment.
-	if !strings.Contains(html, "runtime-ready ping gave up after") {
-		t.Errorf("Render() output missing the give-up console.warn message fragment %q", "runtime-ready ping gave up after")
-	}
-
-	// The diagnostic payload object must carry the last-observed _wails shape
-	// under the wailsShape key so support can recover the runtime state.
-	if !strings.Contains(html, "wailsShape") {
-		t.Errorf("Render() output missing the %q diagnostic payload key", "wailsShape")
-	}
-
-	// The give-up branch must still clear the interval so the warn is one-shot.
-	if !strings.Contains(html, "clearInterval(iv)") {
-		t.Errorf("Render() output missing clearInterval(iv) in the runtime-ready ping")
+	for _, call := range []string{
+		"window.wails.Events.On('splash:timeout'",
+		"window.wails.Events.On('splash:dismiss'",
+		"window.wails.Events.Emit('splash:close')",
+	} {
+		if !strings.Contains(html, call) {
+			t.Errorf("Render() output missing %q", call)
+		}
 	}
 }
 
