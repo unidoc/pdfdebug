@@ -243,6 +243,9 @@ func TestGoAndNodePinsMatchCIWorkflow(t *testing.T) {
 	if ciGo[1] != relGo[1] {
 		t.Errorf("release.yml setup-go pin %q must match ci.yml pin %q", relGo[1], ciGo[1])
 	}
+	if !regexp.MustCompile(`check-latest:\s*true`).MatchString(relRaw) {
+		t.Errorf("release.yml: setup-go must set check-latest: true, or a runner's cached Go can be older than go.mod requires")
+	}
 
 	// setup-node node-version pin
 	nodeRe := regexp.MustCompile(`node-version:\s*'([^']+)'`)

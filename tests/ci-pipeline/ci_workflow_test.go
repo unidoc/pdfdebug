@@ -395,6 +395,9 @@ func TestCIWorkflowSetupGoPinAndCache(t *testing.T) {
 	if !goVerRe.MatchString(ver) {
 		t.Errorf("ci.yml: setup-go.go-version must pin 1.27.x, got %q", ver)
 	}
+	if latest, _ := with["check-latest"].(bool); !latest {
+		t.Errorf("ci.yml: setup-go must set check-latest: true, or a runner's cached Go can be older than go.mod requires")
+	}
 
 	// cache-dependency-path must include BOTH root go.sum AND tests/** go.sum
 	cdp, hasCDP := with["cache-dependency-path"]
