@@ -12,7 +12,7 @@ import { useWindowPersistence } from './hooks/useWindowPersistence'
 import { isInTextField } from './hooks/useFindBar'
 import { computeRestorePlan } from './lib/windowGeometryGuard'
 import { dispatchOpenedDocument } from './lib/openedDocuments'
-import { getPlatformModifier } from './lib/platform'
+import { getPlatformModifier, isLinux } from './lib/platform'
 import { EmptyState } from './components/EmptyState'
 import { MainLayout } from './components/MainLayout'
 import { ErrorBanner } from './components/ErrorBanner'
@@ -359,6 +359,9 @@ function AppContent() {
   // on Windows, the reverse order can transiently push the window off-screen.
   // Off-screen guard skips position restore (but not size) when the persisted
   // rectangle does not intersect any currently-connected display's WorkArea.
+  // On Linux only the size is restored: Wails reports 0,0 on Wayland, and on
+  // X11 it reports the content's origin but moves the frame, and sends no
+  // event when the window is dragged.
   useEffect(() => {
     const stored = windowGeometryOnMountRef.current
     if (!stored) return
@@ -395,7 +398,7 @@ function AppContent() {
 
         await Window.SetSize(width, height)
         if (cancelled) return
-        if (positionAllowed) {
+        if (positionAllowed && !isLinux()) {
           await Window.SetPosition(geometry.x, geometry.y)
         }
       } catch {
