@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -402,6 +403,46 @@ func (a *app) poll(what string, deadline time.Duration, cond func() bool) {
 func (a *app) waitFor(what string, cond func() bool) {
 	a.t.Helper()
 	a.poll(what, waitDeadline, cond)
+}
+
+// windowSize returns the main window's size as the app reports it.
+func (a *app) windowSize() (width, height int) {
+	a.t.Helper()
+	var windows []struct {
+		Name   string `json:"name"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+	}
+	text := a.mustCall("windows_list", nil)
+	if err := json.Unmarshal([]byte(text), &windows); err != nil {
+		a.t.Fatalf("windows_list: %v\n%s", err, text)
+	}
+	for _, w := range windows {
+		if w.Name == guilaunch.MainWindow {
+			return w.Width, w.Height
+		}
+	}
+	a.t.Fatalf("windows_list has no %q window: %s", guilaunch.MainWindow, text)
+	return 0, 0
+}
+
+// resizeWindow resizes the main window and waits until the panes fill the new
+// width. The page stops storing its window and pane sizes first: every run
+// shares that storage, so the next launch still comes up at the old size.
+func (a *app) resizeWindow(width, height int) {
+	a.t.Helper()
+	from, _ := a.windowSize()
+	var before int
+	a.mustJS(`Storage.prototype.setItem = () => {}; return window.innerWidth;`, &before)
+	a.mustCall("window_control", map[string]any{"action": "set_size", "width": width, "height": height})
+	a.waitFor(fmt.Sprintf("the panes to fill a %dx%d window", width, height), func() bool {
+		var now, panelRight float64
+		err := a.js(`return window.innerWidth;`, &now)
+		if err == nil {
+			err = a.js(`return document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().right;`, &panelRight)
+		}
+		return err == nil && int(now) == before+width-from && math.Abs(now-panelRight) <= 1
+	})
 }
 
 // openInRunningInstance launches pdfdebug-mcp a second time with the same

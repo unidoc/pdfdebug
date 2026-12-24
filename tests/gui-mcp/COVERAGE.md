@@ -62,7 +62,8 @@ Two things hold across rows. A synthetic click on a `<select>` opens WebKit's na
 | Signatures: card, certificate chain toggle | click `detail-tab-signatures`, `signature-cert-chain` | works | `TestSignaturesTabShowsTheCertificateChain` | - |
 | Signatures: Reveal in tree | click `signature-reveal-in-tree` | works | - | - |
 | Signatures: tab issue dot and problem notice | open `signed-badcontents.pdf`, read `tab-issue-signatures` and `signature-problem` | works (red dot titled "1 signature could not be decomposed", notice at the top of the card) | - | - |
-| Compare: Pick file | stub, click `diff-pick-file` | works | `TestCompareThroughTheDialogStub` | the header does not name a picked file, so the suite checks the summary's page count; backlog `diff-view-names-picked-file` |
+| Compare: Pick file | stub, click `diff-pick-file` | works | `TestCompareThroughTheDialogStub` | - |
+| Diff header with a long picked name in a narrow window | stub with a long-named copy, `window_control set_size`, js: read positions | works (name cut, buttons on one line, Close diff inside the panel) | `TestDiffHeaderKeepsALongPickedNameOnOneLine` | - |
 | Diff view: summary, trees, prev/next change, close | click `diff-next-change`, `diff-close` | works | - | - |
 | Stale note: Document updated, Reload, Compare | rewrite an opened copy, click the note's buttons by text | works | - | no `data-testid` on the two buttons; select `[data-testid="stale-note"] button` by text |
 | Compare with File on Disk, Reload in the Diff header | stale note Compare or event `document:compare-active`, click `diff-reload` | works | - | - |

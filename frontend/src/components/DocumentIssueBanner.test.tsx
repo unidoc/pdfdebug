@@ -1,7 +1,8 @@
 /**
  * DocumentIssueBanner: the banner for document-wide problems of one tab. One
  * problem reads "<file>: <message>"; two or three read "<file>: N problems:
- * m1; m2"; more than three list the first three and "and K more". The banner
+ * m1; m2"; more than three list the first three and "and K more". Listed
+ * messages lose one trailing period, a single message keeps it. The banner
  * is a polite status with the highest severity, renders nothing without
  * issues, and Dismiss hides it for that tab id only. A report for another
  * source or another tab does not re-render the banner (counted through its
@@ -68,6 +69,41 @@ describe('message forms', () => {
     report('b-4', [warn('m1'), warn('m2'), warn('m3'), warn('m4'), warn('m5')]);
     render(<DocumentIssueBanner tabId="b-4" fileName="a.pdf" />);
     expect(bannerText()).toBe('a.pdf: 5 problems: m1; m2; m3; and 2 more');
+  });
+
+  test('a listed message loses its trailing period before the separator', () => {
+    report('b-15', [
+      warn('This PDF has structural errors. Some objects may display incorrectly.'),
+      warn('1 entry in the page tree is not a page'),
+    ]);
+    render(<DocumentIssueBanner tabId="b-15" fileName="a.pdf" />);
+    expect(bannerText()).toBe(
+      'a.pdf: 2 problems: This PDF has structural errors. Some objects may display incorrectly; 1 entry in the page tree is not a page',
+    );
+  });
+
+  test('the last listed message loses its trailing period too', () => {
+    report('b-16', [warn('first problem'), warn('second problem.')]);
+    render(<DocumentIssueBanner tabId="b-16" fileName="a.pdf" />);
+    expect(bannerText()).toBe('a.pdf: 2 problems: first problem; second problem');
+  });
+
+  test('more than three problems lose their trailing periods and keep the count of the rest', () => {
+    report('b-17', [warn('m1.'), warn('m2.'), warn('m3.'), warn('m4.')]);
+    render(<DocumentIssueBanner tabId="b-17" fileName="a.pdf" />);
+    expect(bannerText()).toBe('a.pdf: 4 problems: m1; m2; m3; and 1 more');
+  });
+
+  test('only one trailing period is removed', () => {
+    report('b-18', [warn('still loading...'), warn('second problem')]);
+    render(<DocumentIssueBanner tabId="b-18" fileName="a.pdf" />);
+    expect(bannerText()).toBe('a.pdf: 2 problems: still loading..; second problem');
+  });
+
+  test('a single problem keeps its trailing period', () => {
+    report('b-19', [warn('Some objects may display incorrectly.')]);
+    render(<DocumentIssueBanner tabId="b-19" fileName="a.pdf" />);
+    expect(bannerText()).toBe('a.pdf: Some objects may display incorrectly.');
   });
 });
 

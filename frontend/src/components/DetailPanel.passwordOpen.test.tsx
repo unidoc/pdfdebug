@@ -244,6 +244,9 @@ describe('Pick file in the Diff tab', () => {
     await waitFor(() => expect(b.DiffDocuments).toHaveBeenCalledWith(t.a, t.other));
     expect(b.OpenFileWithPassword).toHaveBeenCalledTimes(1);
     expect(b.OpenFileWithPassword).toHaveBeenCalledWith(t.lockedPath, SECRET);
+    const label = await screen.findByTestId('diff-right-label');
+    expect(label.textContent).toBe('Right: locked.pdf');
+    expect(label.getAttribute('title')).toBe(t.lockedPath);
   });
 });
 
