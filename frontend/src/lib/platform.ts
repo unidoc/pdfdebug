@@ -1,5 +1,5 @@
 /**
- * Platform detection utility for keyboard shortcut hints.
+ * Platform detection for keyboard shortcut hints and window geometry.
  *
  * Uses navigator.platform as the primary detection method because Wails WebViews
  * (WebKit on macOS, WebKitGTK on Linux, Chromium-based on Windows) do not
@@ -34,6 +34,11 @@ export function getPlatformModifier(): string {
   }
 
   return 'Ctrl';
+}
+
+/** True on Linux (WebKitGTK reports e.g. "Linux x86_64"). */
+export function isLinux(): boolean {
+  return /Linux/.test(navigator.platform);
 }
 
 /**

@@ -121,6 +121,9 @@ vi.mock('./components/UpdateNotifier', () => ({
 
 const STORAGE_KEY = 'unidoc-pdf-debugger:window-state';
 
+let platform = 'MacIntel';
+const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
+
 function clearStorage() {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
@@ -138,6 +141,8 @@ function emit(name: string, data: unknown = {}) {
 
 beforeEach(() => {
   for (const key of Object.keys(eventHandlers)) delete eventHandlers[key];
+  platform = 'MacIntel';
+  Object.defineProperty(window.navigator, 'platform', { configurable: true, get: () => platform });
   clearStorage();
   mockSetSize.mockClear();
   mockSetPosition.mockClear();
@@ -166,6 +171,11 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  if (originalPlatform) {
+    Object.defineProperty(window.navigator, 'platform', originalPlatform);
+  } else {
+    delete (window.navigator as { platform?: string }).platform;
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -296,6 +306,27 @@ describe('App.jsx geometry wiring', () => {
     expect(setSizeOrder.length).toBe(1);
     expect(setPositionOrder.length).toBe(1);
     expect(setSizeOrder[0]).toBeLessThan(setPositionOrder[0]);
+  });
+
+  test('on Linux, restore applies the size and leaves the position alone', async () => {
+    platform = 'Linux x86_64';
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        windowGeometry: { x: 300, y: 250, width: 1280, height: 800 },
+      }),
+    );
+
+    const { default: App } = await import('./App');
+    render(<App />);
+
+    await waitFor(() => {
+      expect(mockSetSize).toHaveBeenCalledWith(1280, 800);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mockSetPosition).not.toHaveBeenCalled();
   });
 
   /**

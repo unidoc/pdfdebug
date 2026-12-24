@@ -13,7 +13,10 @@
 // side of the ready flag, and both sides have a working delivery path.
 package pendingopen
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // Queue is a mutex-guarded buffer of pending file-association open paths.
 //
@@ -55,11 +58,9 @@ func (q *Queue) Add(path string) bool {
 	if q.ready {
 		return true
 	}
-	for _, p := range q.paths {
-		if p == path {
-			// Exact-string duplicate already queued; record once.
-			return false
-		}
+	if slices.Contains(q.paths, path) {
+		// Exact-string duplicate already queued; record once.
+		return false
 	}
 	q.paths = append(q.paths, path)
 	return false

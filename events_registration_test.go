@@ -53,6 +53,7 @@ var payloadlessEvents = []string{
 	"splash:dismiss",
 	"splash:dismissed",
 	"splash:timeout",
+	"splash:close",
 }
 
 // Events that carry a payload, with the exact type their emitters send. Wails

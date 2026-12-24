@@ -47,6 +47,10 @@ if [[ $run_go -eq 1 ]]; then
     golangci-lint run --timeout 5m ./...
     section "Go vet (mcp and guimcp tags)"
     go vet -tags mcp,guimcp ./...
+    # Types only. Wails needs the purego tag to compile without cgo; the shipped
+    # Linux build uses cgo.
+    section "Go vet (Linux type-check)"
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet -tags purego ./...
   fi
 
   section "Go test (root module)"

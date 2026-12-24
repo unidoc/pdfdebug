@@ -4,9 +4,9 @@
 // the two CI workflow install lines) and the JS runtime in two (package.json
 // and its lockfile resolution). This suite asserts those five touch-points agree
 // with the single declared target below. It compares literal strings: no
-// ordinal, no version-shape regex, no floor. A bump is editing the two target
-// constants and the pins they describe; a bump that updates two of the three Go
-// touch-points, or leaves a range specifier on the runtime, fails here.
+// ordinal, no version-shape regex, no floor. scripts/bump-wails.sh moves the pins
+// and the two target constants together; a tree with only two of the three Go
+// touch-points moved, or a range specifier on the runtime, fails here.
 package wails_version_contract_test
 
 import (
@@ -19,12 +19,12 @@ import (
 
 // goWailsTarget is the exact Wails Go module / wails3 CLI version the tree pins.
 // go.mod and both workflow install lines must equal it verbatim.
-const goWailsTarget = "v3.0.0"
+const goWailsTarget = "v3.2.0"
 
 // runtimeTarget is the exact @wailsio/runtime version the frontend pins. The
 // package.json spec (with no range specifier) and the lockfile resolution must
 // both equal it verbatim.
-const runtimeTarget = "3.0.0"
+const runtimeTarget = "3.2.0"
 
 // projectRoot walks up from the working directory to the project go.mod (module
 // unidoc-pdf-debugger) and returns its absolute path.

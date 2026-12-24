@@ -124,9 +124,9 @@ When Apple Developer Program enrollment is set up, this section will be removed 
 
 ### Prerequisites
 
-- Go 1.27.x (1.27.4 or later, for the `net/http` fix in GO-2026-6859)
+- Go 1.27.x (1.27.5 or later, for the `net/http` and `encoding/json` security fixes)
 - Node.js 20 LTS (CI pin; matches release artifacts)
-- Wails v3 CLI `v3.0.0`
+- Wails v3 CLI `v3.2.0`
 
 > Node version note: `.nvmrc` sets Node 24 for local dev convenience, but CI runs Node 20 LTS -- either works locally, but CI is the authoritative pin.
 
@@ -143,7 +143,7 @@ Per-platform prerequisites:
 git clone https://github.com/unidoc/pdfdebug && cd pdfdebug
 
 # 2. Install the pinned Wails v3 CLI (version suffix MUST match go.mod)
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
 # 3. Install frontend deps
 npm ci --prefix frontend

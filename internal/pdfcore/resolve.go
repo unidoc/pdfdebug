@@ -46,10 +46,7 @@ func (ins *Inspector) ResolveRef(tabID, nodeID string, opts ResolveOpts) (*Resol
 	doc.pdfMu.Lock()
 	defer doc.pdfMu.Unlock()
 
-	maxDepth := opts.MaxDepth
-	if maxDepth < 0 {
-		maxDepth = 0 // clamp negative to "addressed object only"
-	}
+	maxDepth := max(opts.MaxDepth, 0) // clamp negative to "addressed object only"
 	if maxDepth > maxResolveDepth {
 		maxDepth = maxResolveDepth
 	}

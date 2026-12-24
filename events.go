@@ -32,6 +32,7 @@ const (
 	eventSplashDismiss         = "splash:dismiss"
 	eventSplashDismissed       = "splash:dismissed"
 	eventSplashTimeout         = "splash:timeout"
+	eventSplashClose           = "splash:close"
 	eventAboutOpen             = "about:open"
 )
 
@@ -61,5 +62,6 @@ func init() {
 	application.RegisterEvent[application.Void](eventSplashDismiss)
 	application.RegisterEvent[application.Void](eventSplashDismissed)
 	application.RegisterEvent[application.Void](eventSplashTimeout)
+	application.RegisterEvent[application.Void](eventSplashClose)
 	application.RegisterEvent[string](eventAboutOpen)
 }

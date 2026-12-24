@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -601,6 +602,50 @@ func TestImageIndexAppearanceSharedByAThousandWidgetsIsWalkedOnce(t *testing.T) 
 	groups := annotatedGroups(t, ins, "raw")
 	if len(groups) != 1 || len(groups[0].Images) != 1000 {
 		t.Errorf("page 1 lists %d uses, want 1000: the groups carry every owner", len(groups[0].Images))
+	}
+}
+
+// widgetPage returns the objects of a one-page document with n widgets, each
+// carrying entries.
+func widgetPage(n int, entries string) []rawObj {
+	objs := []rawObj{{1, rawCatalog}, {2, imgPages("", 3)}, {8, formXObj("/Im 9 0 R")}, {9, grayImg("")}}
+	refs := make([]string, n)
+	for i := range refs {
+		refs[i] = fmt.Sprintf("%d 0 R", 100+i)
+		objs = append(objs, rawObj{100 + i, "<< /Type /Annot /Subtype /Widget /Rect [0 0 10 10] /AP << /N 8 0 R >> " + entries + " >>"})
+	}
+	return append(objs, rawObj{3, annotPage("", strings.Join(refs, " "))})
+}
+
+func TestImageIndexFieldNameStringSharedByManyWidgetsIsDecodedOnce(t *testing.T) {
+	const size = 1 << 20
+	objs := append(widgetPage(200, "/T 7 0 R"), rawObj{7, "(" + strings.Repeat("a", size) + ")"})
+	ins, doc := openUnvalidated(t, rawPDF(objs...))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	buildWithBudget(t, doc, maxImageWalkEntries)
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 50*size {
+		t.Errorf("the walk allocated %d MB for one 1 MB name shared by 200 widgets", got>>20)
+	}
+	want := strings.Repeat("a", maxFieldNameBytes) + "..."
+	for _, a := range annotatedIndex(t, ins, "raw")[0].Annotations {
+		if a.FieldName != want {
+			t.Fatalf("widget %d has a field name of %d bytes, want the cut name", a.ObjNum, len(a.FieldName))
+		}
+	}
+}
+
+func TestImageIndexCloseStopsTheWalkInsideAPage(t *testing.T) {
+	_, doc := openUnvalidated(t, rawPDF(widgetPage(1000, "/T (W)")...))
+	pt, _ := doc.pageTree()
+	w := newImageWalker(doc.PDFContext)
+	w.closed = func() bool { return w.examined >= 10 }
+	if _, err := w.build(pt); !errors.Is(err, errImageIndexCanceled) {
+		t.Errorf("build error %v, want errImageIndexCanceled", err)
+	}
+	if w.examined > 20 {
+		t.Errorf("examined %d entries, want the walk to stop soon after the close at 10", w.examined)
 	}
 }
 

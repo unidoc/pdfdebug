@@ -522,12 +522,10 @@ func parseNodeID(nodeID string) (kind string, parentID string, lastPart string) 
 		return "root", "", ""
 	}
 
-	idx := strings.Index(nodeID, ":")
-	if idx < 0 {
+	kind, rest, ok := strings.Cut(nodeID, ":")
+	if !ok {
 		return nodeID, "", ""
 	}
-	kind = nodeID[:idx]
-	rest := nodeID[idx+1:]
 
 	switch kind {
 	case "obj":

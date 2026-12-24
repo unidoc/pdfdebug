@@ -118,9 +118,8 @@ export interface AppState {
   // BATCH_OPEN_START, false on BATCH_OPEN_COMPLETE.
   batchOpenActive: boolean;
   // Total/completed counts for the batch. Kept alive past COMPLETE while
-  // batchOpenCancelled is true so late OPEN_DOCUMENT events (Wails alpha.85
-  // dispatches each Emit in its own goroutine, so events can arrive after
-  // batch-complete) can update the cancellation toast count. Reset on the
+  // batchOpenCancelled is true so an OPEN_DOCUMENT that arrives after
+  // batch-complete can update the cancellation toast count. Reset on the
   // next BATCH_OPEN_START or on DISMISS_WARNING.
   batchOpenTotal: number;
   batchOpenCompleted: number;
@@ -230,9 +229,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
       const cancelDidNothing = state.batchOpenCancelled
         && inBatch
         && batchOpenCompleted >= state.batchOpenTotal;
-      // Refresh the cancellation toast each time a file lands so late events
-      // (after BATCH_OPEN_COMPLETE, due to Wails' goroutine race) update the
-      // displayed count. When not cancelled, OPEN_DOCUMENT clears the warning
+      // Refresh the cancellation toast each time a file lands so events
+      // that arrive after BATCH_OPEN_COMPLETE update the displayed count. When not cancelled, OPEN_DOCUMENT clears the warning
       // as before.
       const documentWarning = cancelDidNothing
         ? null
@@ -565,8 +563,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'BATCH_OPEN_COMPLETE': {
       // Close the dialog but keep total/completed and the cancelled flag
-      // alive when cancelled, so late OPEN_DOCUMENT events (Wails goroutine
-      // race) can still update the toast count. They reset on the next
+      // alive when cancelled, so an OPEN_DOCUMENT that arrives later can
+      // still update the toast count. They reset on the next
       // BATCH_OPEN_START or on DISMISS_WARNING.
       if (state.batchOpenCancelled) {
         return { ...state, batchOpenActive: false, isOpening: false, openingFileName: null };

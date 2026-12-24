@@ -533,10 +533,7 @@ func tokenizeContentStream(raw string) []Token {
 							// endIdx = k-1 already drops the single delimiter byte
 							// adjacent to 'E' (guaranteed whitespace by the check
 							// above).
-							endIdx := k - 1
-							if endIdx < dataStart {
-								endIdx = dataStart
-							}
+							endIdx := max(k-1, dataStart)
 							// F3: if that delimiter is the LF of a "\r\nEI" CRLF pair,
 							// also drop the CR so the opaque data token carries no
 							// stray trailing '\r'. Bounded to a single EOL delimiter

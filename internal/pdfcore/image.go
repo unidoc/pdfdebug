@@ -17,10 +17,10 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/image/draw"
 	pdfcpu_render "github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
+	"golang.org/x/image/draw"
 )
 
 // Image limits (maxImageBytes, maxImageDecodeBytes, maxThumbnailEdge,
@@ -788,16 +788,10 @@ func bytesPerPixel(m color.Model) int {
 // aspect ratio, with each side floored at 1 pixel.
 func thumbnailDims(w, h int) (int, int) {
 	if w >= h {
-		th := h * maxThumbnailEdge / w
-		if th < 1 {
-			th = 1
-		}
+		th := max(h*maxThumbnailEdge/w, 1)
 		return maxThumbnailEdge, th
 	}
-	tw := w * maxThumbnailEdge / h
-	if tw < 1 {
-		tw = 1
-	}
+	tw := max(w*maxThumbnailEdge/h, 1)
 	return tw, maxThumbnailEdge
 }
 

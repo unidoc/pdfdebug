@@ -2,6 +2,7 @@ package pdfcore
 
 import (
 	"fmt"
+	"slices"
 
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
@@ -119,13 +120,7 @@ func countRepeatedRefs(doc *DocumentState, fields pdfcpu_types.Array, parents []
 			continue
 		}
 		k := objGenOf(*p.ref)
-		own := false
-		for _, g := range widgetOwners[k] {
-			if g == groupOf[i] {
-				own = true
-				break
-			}
-		}
+		own := slices.Contains(widgetOwners[k], groupOf[i])
 		if !own {
 			fieldOwner[k] = i
 		}

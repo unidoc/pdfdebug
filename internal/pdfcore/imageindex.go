@@ -180,7 +180,8 @@ func (d *DocumentState) imageTree() (*imageTree, error) {
 // buildImageTree runs w over d's numbered pages. pdfMu is held while the page
 // walk is fetched and then for one page at a time, so other pdfcpu calls on
 // the document run between pages; the walker's own state is touched only by
-// this goroutine. A close of d is checked before every page.
+// this goroutine. A close of d is checked between pages and between the
+// annotations of a page.
 func (d *DocumentState) buildImageTree(w *imageWalker) (*imageTree, error) {
 	if w.beforeLock != nil {
 		w.beforeLock(0)
@@ -321,12 +322,14 @@ type imageWalker struct {
 	// by reference, with its chain height, keyed by object number. widgetNames memoises each
 	// widget's qualified field name and partNames each field dictionary's
 	// /T, both keyed by the dictionary's address, which pdfcpu holds for the
-	// document's lifetime. ownerNames memoises the cut nameText of the
-	// annotation subtype and state names read. So an annotation or name met
+	// document's lifetime. textNames memoises each /T string reached by
+	// reference, keyed by object number. ownerNames memoises the cut
+	// nameText of the annotation subtype and state names read. So an annotation or name met
 	// many times is read and converted once, and its uses share one string.
 	fieldNames  map[int]fieldMemo
 	widgetNames map[uintptr]string
 	partNames   map[uintptr]fieldText
+	textNames   map[int]fieldText
 	ownerNames  map[string]string
 	// skipAnnotations turns the annotation walk off; a field for tests.
 	skipAnnotations bool
@@ -345,6 +348,7 @@ func newImageWalker(ctx *pdfcpu_model.Context) *imageWalker {
 		fieldNames:  map[int]fieldMemo{},
 		widgetNames: map[uintptr]string{},
 		partNames:   map[uintptr]fieldText{},
+		textNames:   map[int]fieldText{},
 		ownerNames:  map[string]string{},
 	}
 }
@@ -360,7 +364,7 @@ func newImageWalker(ctx *pdfcpu_model.Context) *imageWalker {
 // walk that failed part way still yields the pages it reached, plus an error
 // row naming the failure. Once the walk stops, later pages are not walked and
 // get no group; the stop's error row names them. It fails only when closed
-// reports a close before a page.
+// reports a close before or during a page.
 func (w *imageWalker) build(pt *pageTree) (*imageTree, error) {
 	for _, e := range pt.entries {
 		if e.PageNum != 0 || e.Err == "" {
@@ -382,6 +386,9 @@ func (w *imageWalker) build(pt *pageTree) (*imageTree, error) {
 			pageNodeIDs[i] = nodeIDForRef(*leaf.ref)
 		}
 		g := w.walkLeafLocked(leaf, i+1, pageNodeIDs[i])
+		if w.closed != nil && w.closed() {
+			return nil, errImageIndexCanceled
+		}
 		if w.afterPage != nil {
 			w.afterPage(g.PageNum)
 		}
@@ -885,7 +892,7 @@ var appearanceEntries = []string{"N", "R", "D"}
 // Each element costs one budget entry, checked before the charge. An
 // annotation listed twice in one /Annots is walked once. An /Annots
 // reference that fails to resolve is one error row, and /Annots that is not
-// an array contributes nothing.
+// an array contributes nothing. A close of the document ends the loop.
 func (w *imageWalker) walkAnnots(leaf *pageLeaf, page int, pageNodeID string, g *ImagePageGroup) {
 	raw := ownEntry(leaf.dict, "Annots")
 	if raw == nil {
@@ -910,7 +917,7 @@ func (w *imageWalker) walkAnnots(leaf *pageLeaf, page int, pageNodeID string, g 
 	}, fail)
 	seen := map[int]bool{}
 	for i, el := range annots {
-		if w.stopped {
+		if w.stopped || (w.closed != nil && w.closed()) {
 			return
 		}
 		if w.examined >= w.budget {
@@ -1179,13 +1186,22 @@ type fieldMemo struct {
 }
 
 // partialFieldName returns d's /T, dereferenced, as text capped at
-// maxFieldNameBytes; "" when absent. It is read once per dictionary.
+// maxFieldNameBytes; "" when absent. It is read once per dictionary, and a
+// string shared by reference is decoded once.
 func (w *imageWalker) partialFieldName(d pdfcpu_types.Dict) fieldText {
 	key := reflect.ValueOf(d).Pointer()
 	if part, ok := w.partNames[key]; ok {
 		return part
 	}
-	part := clipFieldName(textStringOrRaw(derefIn(w.ctx, ownEntry(d, "T"))))
+	raw := ownEntry(d, "T")
+	ref, isRef := raw.(pdfcpu_types.IndirectRef)
+	part, ok := w.textNames[ref.ObjectNumber.Value()]
+	if !isRef || !ok {
+		part = clipFieldName(textStringOrRaw(derefIn(w.ctx, raw)))
+	}
+	if isRef {
+		w.textNames[ref.ObjectNumber.Value()] = part
+	}
 	w.partNames[key] = part
 	return part
 }
