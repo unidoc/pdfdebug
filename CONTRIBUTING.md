@@ -10,9 +10,9 @@ See [README.md#build-from-source](./README.md#build-from-source) for the canonic
 
 | Tool | Version | Source of truth |
 |---|---|---|
-| Go | 1.27.x | `go.mod` (1.27.4 or later, for the `net/http` fix in GO-2026-6859) |
+| Go | 1.27.x | `go.mod` (1.27.5 or later, for the `net/http` and `encoding/json` security fixes) |
 | Node.js | 20.x LTS | `.github/workflows/ci.yml` |
-| Wails v3 CLI | `v3.1.0` | `go.mod` require block |
+| Wails v3 CLI | `v3.2.0` | `go.mod` require block |
 | golangci-lint | v2.14.0 | `.github/workflows/ci.yml` |
 | create-dmg | Homebrew (macos-latest) | macOS release DMG packaging only; installed by `release.yml` via `brew install create-dmg` |
 

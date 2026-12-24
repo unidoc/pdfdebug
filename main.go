@@ -911,9 +911,8 @@ func main() {
 
 	// macOS uses the screen-top system menu bar via SetApplicationMenu.
 	// Windows requires UseApplicationMenu: true on each window to opt in
-	// (Wails alpha.74 windowsWebviewWindow only honors the app menu when
-	// UseApplicationMenu is set; Windows.Menu would also work but is more
-	// verbose). Linux falls back to the app menu unconditionally.
+	// (Windows.Menu would also work but is more verbose). Linux falls back to
+	// the app menu unconditionally.
 	app.Menu.SetApplicationMenu(menu)
 	registerRowMenus(app)
 

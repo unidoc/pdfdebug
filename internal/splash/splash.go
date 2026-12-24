@@ -105,7 +105,7 @@ type Scheduler struct {
 //
 // onDismiss and onTimeout run on a clock-driven goroutine. The caller's
 // callbacks are responsible for any thread dispatching they need; Wails
-// alpha.85 window mutators (SetAlwaysOnTop / Show / Close) and
+// window mutators (SetAlwaysOnTop / Show / Close) and
 // app.Event.Emit already handle their own main-thread dispatch
 // internally, so direct calls from a worker goroutine are safe.
 func NewScheduler(clock Clock, onDismiss, onTimeout func()) *Scheduler {
@@ -409,7 +409,7 @@ const splashHTMLTemplate = `<!DOCTYPE html>
   //   if (window._wails && window._wails.dispatchWailsEvent) {
   //     window._wails.dispatchWailsEvent(event);
   //   }
-  // (see WebviewWindow.DispatchWailsEvent in alpha.85). The platform
+  // (see WebviewWindow.DispatchWailsEvent). The platform
   // runtime.Core injection that fires after navigation completion sets
   // window._wails to an object but does NOT define dispatchWailsEvent
   // (that lives in @wailsio/runtime/src/events.ts which is never loaded
