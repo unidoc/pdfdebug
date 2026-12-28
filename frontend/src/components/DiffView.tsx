@@ -401,7 +401,9 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, r
         )}
       </div>
 
-      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-surface flex-shrink-0">
+      <div
+        className={`flex items-center gap-2 px-3 py-1.5 border-b border-border bg-surface flex-shrink-0 ${rightTitle ? 'flex-wrap' : ''}`}
+      >
         <span className="text-xs text-diff-context">
           {changes.length} change{changes.length === 1 ? '' : 's'}
         </span>
@@ -424,11 +426,12 @@ export function DiffView({ leftTabId, rightTabId, active, onClose, rightLabel, r
           Next change
         </button>
         <div className="ml-auto grow flex items-center justify-end gap-2">
-          {/* A label with a tooltip takes only the width the buttons leave, so
-              a long file name never wraps them. One without wraps instead. */}
+          {/* A label with a tooltip takes only the width the buttons leave. When
+              that is under its minimum, this group moves to a second line. A
+              label without a tooltip wraps its text instead. */}
           {rightLabel && (
             <span
-              className={`text-xs text-text-secondary ${rightTitle ? 'w-0 grow truncate max-w-[320px] text-right' : ''}`}
+              className={`text-xs text-text-secondary ${rightTitle ? 'w-0 min-w-16 grow truncate max-w-[320px] text-right' : ''}`}
               title={rightTitle}
               data-testid="diff-right-label"
             >

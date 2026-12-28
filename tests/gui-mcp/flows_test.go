@@ -170,37 +170,54 @@ func TestDiffHeaderKeepsALongPickedNameOnOneLine(t *testing.T) {
 		t.Fatalf("detail panel is %.0fpx wide, want 450 to 640 for this check; drag the tree pane back to about 300px", w)
 	}
 
-	var header struct {
+	type headerLayout struct {
 		PanelRight float64        `json:"panelRight"`
 		CloseRight float64        `json:"closeRight"`
 		LabelWidth float64        `json:"labelWidth"`
 		TextWidth  float64        `json:"textWidth"`
 		Lines      map[string]int `json:"lines"`
 	}
-	a.mustJS(`const el = id => document.querySelector('[data-testid="' + id + '"]');
-		const lines = id => {
-			const range = document.createRange();
-			range.selectNodeContents(el(id));
-			return new Set(Array.from(range.getClientRects()).map(r => Math.round(r.top))).size;
-		};
-		const label = el('diff-right-label');
-		return {
-			panelRight: Math.min(el('right-panel').getBoundingClientRect().right, window.innerWidth),
-			closeRight: el('diff-close').getBoundingClientRect().right,
-			labelWidth: label.clientWidth,
-			textWidth: label.scrollWidth,
-			lines: Object.fromEntries(['diff-prev-change', 'diff-next-change', 'diff-close', 'diff-right-label'].map(id => [id, lines(id)])),
-		};`, &header)
-	if header.CloseRight > header.PanelRight {
-		t.Errorf("Close diff ends at %.0fpx, outside the panel, which ends at %.0fpx", header.CloseRight, header.PanelRight)
+	measure := func() (header headerLayout) {
+		a.mustJS(`const el = id => document.querySelector('[data-testid="' + id + '"]');
+			const lines = id => {
+				const range = document.createRange();
+				range.selectNodeContents(el(id));
+				return new Set(Array.from(range.getClientRects()).map(r => Math.round(r.top))).size;
+			};
+			const label = el('diff-right-label');
+			return {
+				panelRight: Math.min(el('diff-view').getBoundingClientRect().right, window.innerWidth),
+				closeRight: el('diff-close').getBoundingClientRect().right,
+				labelWidth: label.clientWidth,
+				textWidth: label.scrollWidth,
+				lines: Object.fromEntries(['diff-prev-change', 'diff-next-change', 'diff-close', 'diff-right-label'].map(id => [id, lines(id)])),
+			};`, &header)
+		return header
 	}
-	for id, n := range header.Lines {
-		if n != 1 {
-			t.Errorf("%s text takes %d lines, want 1", id, n)
+	checkButtons := func(header headerLayout) {
+		if header.CloseRight > header.PanelRight {
+			t.Errorf("Close diff ends at %.0fpx, outside the panel, which ends at %.0fpx", header.CloseRight, header.PanelRight)
+		}
+		for id, n := range header.Lines {
+			if n != 1 {
+				t.Errorf("%s text takes %d lines, want 1", id, n)
+			}
 		}
 	}
+
+	header := measure()
+	checkButtons(header)
 	if header.LabelWidth <= 0 || header.LabelWidth >= header.TextWidth {
 		t.Errorf("right label is %.0fpx wide for %.0fpx of text, want it visible and cut", header.LabelWidth, header.TextWidth)
+	}
+
+	// A wide tree pane in a small window leaves the panel narrower than any
+	// window size does, so the diff view is narrowed directly.
+	a.mustJS(`document.querySelector('[data-testid="diff-view"]').style.width = '340px'; return true;`, nil)
+	header = measure()
+	checkButtons(header)
+	if header.LabelWidth < 60 {
+		t.Errorf("right label is %.0fpx wide in a 340px panel, want at least 60 so the name and its tooltip stay reachable", header.LabelWidth)
 	}
 }
 
