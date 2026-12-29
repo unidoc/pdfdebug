@@ -3,6 +3,9 @@
 package guimcp_test
 
 import (
+	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -126,13 +129,96 @@ func TestCompareThroughTheDialogStub(t *testing.T) {
 	a.click(`[data-testid="detail-tab-diff"]`)
 	a.waitFor("Compare's Pick file control", func() bool { return a.visible(`[data-testid="diff-pick-file"]`) })
 	a.click(`[data-testid="diff-pick-file"]`)
-	// The diff view names only an on-disk right side, so the summary's page
-	// count (minimal.pdf has 1 page, multipage.pdf 3) shows which file was
-	// picked.
+	// The header names the picked file once the diff has loaded.
 	a.waitFor("the diff view with multipage.pdf on the right", func() bool {
-		q, err := a.query(`[data-testid="diff-summary"]`)
-		return err == nil && len(q.Elements) > 0 && strings.Contains(q.Elements[0].Text, "Page count: 1 -> 3")
+		q, err := a.query(`[data-testid="diff-right-label"]`)
+		return err == nil && len(q.Elements) > 0 && q.Elements[0].Text == "Right: multipage.pdf"
 	})
+}
+
+func TestDiffHeaderKeepsALongPickedNameOnOneLine(t *testing.T) {
+	a := launch(t)
+	a.openFixtures("minimal.pdf")
+
+	data, err := os.ReadFile(fixture(t, "multipage.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := filepath.Join(t.TempDir(), strings.Repeat("quarterly-report-", 12)+".pdf")
+	if err := os.WriteFile(long, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.mustCall("call_bound_method", map[string]any{
+		"name": "unidoc-pdf-debugger/internal/pdfservice.PDFService.QueueDialogPaths",
+		"args": []any{[]string{long}},
+	})
+	a.click(`[data-testid="detail-tab-diff"]`)
+	a.waitFor("Compare's Pick file control", func() bool { return a.visible(`[data-testid="diff-pick-file"]`) })
+	a.click(`[data-testid="diff-pick-file"]`)
+	a.waitFor("the diff header", func() bool { return a.visible(`[data-testid="diff-right-label"]`) })
+
+	panelWidth := func() float64 {
+		var w float64
+		a.mustJS(`return document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().width;`, &w)
+		return w
+	}
+	// The tree pane keeps its share of the window, so scaling the window by the
+	// panel's width gives a panel of about 500px whatever pane width is stored.
+	width, height := a.windowSize()
+	a.resizeWindow(max(800, int(math.Ceil(float64(width)*500/panelWidth()))), height)
+	if w := panelWidth(); w < 450 || w > 640 {
+		t.Fatalf("detail panel is %.0fpx wide, want 450 to 640 for this check; drag the tree pane back to about 300px", w)
+	}
+
+	type headerLayout struct {
+		PanelRight float64        `json:"panelRight"`
+		CloseRight float64        `json:"closeRight"`
+		LabelWidth float64        `json:"labelWidth"`
+		TextWidth  float64        `json:"textWidth"`
+		Lines      map[string]int `json:"lines"`
+	}
+	measure := func() (header headerLayout) {
+		a.mustJS(`const el = id => document.querySelector('[data-testid="' + id + '"]');
+			const lines = id => {
+				const range = document.createRange();
+				range.selectNodeContents(el(id));
+				return new Set(Array.from(range.getClientRects()).map(r => Math.round(r.top))).size;
+			};
+			const label = el('diff-right-label');
+			return {
+				panelRight: Math.min(el('diff-view').getBoundingClientRect().right, window.innerWidth),
+				closeRight: el('diff-close').getBoundingClientRect().right,
+				labelWidth: label.clientWidth,
+				textWidth: label.scrollWidth,
+				lines: Object.fromEntries(['diff-prev-change', 'diff-next-change', 'diff-close', 'diff-right-label'].map(id => [id, lines(id)])),
+			};`, &header)
+		return header
+	}
+	checkButtons := func(header headerLayout) {
+		if header.CloseRight > header.PanelRight {
+			t.Errorf("Close diff ends at %.0fpx, outside the panel, which ends at %.0fpx", header.CloseRight, header.PanelRight)
+		}
+		for id, n := range header.Lines {
+			if n != 1 {
+				t.Errorf("%s text takes %d lines, want 1", id, n)
+			}
+		}
+	}
+
+	header := measure()
+	checkButtons(header)
+	if header.LabelWidth <= 0 || header.LabelWidth >= header.TextWidth {
+		t.Errorf("right label is %.0fpx wide for %.0fpx of text, want it visible and cut", header.LabelWidth, header.TextWidth)
+	}
+
+	// A wide tree pane in a small window leaves the panel narrower than any
+	// window size does, so the diff view is narrowed directly.
+	a.mustJS(`document.querySelector('[data-testid="diff-view"]').style.width = '340px'; return true;`, nil)
+	header = measure()
+	checkButtons(header)
+	if header.LabelWidth < 60 {
+		t.Errorf("right label is %.0fpx wide in a 340px panel, want at least 60 so the name and its tooltip stay reachable", header.LabelWidth)
+	}
 }
 
 func TestPdfcpuBannerDetailsNavigatesToTheFatalObject(t *testing.T) {

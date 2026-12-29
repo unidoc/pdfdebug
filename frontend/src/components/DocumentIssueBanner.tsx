@@ -14,7 +14,7 @@ export interface DocumentIssueBannerProps {
 /**
  * Renders "<file>: <message>" for one problem, or "<file>: N problems: m1; m2"
  * listing at most three and "and K more"; nothing without problems or once
- * dismissed.
+ * dismissed. Listed messages lose one trailing period, a single one keeps it.
  */
 export function DocumentIssueBanner({ tabId, fileName }: DocumentIssueBannerProps) {
   const { issues, dismissed } = useDocumentIssues(tabId);
@@ -24,7 +24,7 @@ export function DocumentIssueBanner({ tabId, fileName }: DocumentIssueBannerProp
   if (issues.length === 1) {
     text = issues[0].message;
   } else {
-    const shown = issues.slice(0, 3).map((i) => i.message);
+    const shown = issues.slice(0, 3).map((i) => i.message.replace(/\.$/, ''));
     if (issues.length > 3) shown.push(`and ${issues.length - 3} more`);
     text = `${issues.length} problems: ${shown.join('; ')}`;
   }
