@@ -161,6 +161,15 @@ has the id `dict:root:a#3ab`. `dump stream --xobject` takes the name as
 printed (`--xobject 'Im#c2'`), as written in the content stream
 (`--xobject 'Im#41'` for `/ImA`) or as its raw bytes.
 
+Name tokens of `dump stream` (`tokenized` and `formatted` in `--json`, `--ops`
+`params` and plain text) keep the spelling of the content stream instead, with
+only the bytes that are not valid UTF-8 written `#xx`: `/Im#41 Do` prints
+`/Im#41`, and a name written with the raw byte 0xC2 after `/G` prints `/G#c2`.
+To match a token with a name from another command, read both back as described
+above. `raw` in `dump stream --json`, like the Raw view in the app, is the
+stream as text and shows U+FFFD for a byte that is not valid UTF-8. `dump stream
+--raw` writes the exact bytes.
+
 `dump page --info` is EXPERIMENTAL. Its JSON field set may change, and the full
 `--json` object carries `"_stability":"experimental"` to say so. It is
 structural only; for anything it omits, use `dump stream` or `dump tree`/`dump

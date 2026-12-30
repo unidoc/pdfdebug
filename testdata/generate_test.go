@@ -1301,6 +1301,38 @@ func invalidUTF8NamesPDFContent(variant string) []byte {
 	}, "")
 }
 
+// rawByteNameTokensPDFContent builds a one-page PDF whose content stream holds
+// name tokens with raw bytes that are not valid UTF-8: gs, Do, Tf, BDC and DP
+// operands, an /MCID value and an inline image /CS. Every other token is
+// ASCII. The resource keys are the same names written with #xx escapes. The
+// page also draws one image through /Im#c2 and another through /Im#41 (key
+// /ImA).
+func rawByteNameTokensPDFContent() []byte {
+	content := "/Rect\xc2 <</MCID 0 /Alt\xc2 /V\xff /Arr [/In\xfe (x)]>> BDC\n" +
+		"q /G\xc2 gs 10 0 0 10 72 600 cm /Im\xc2 Do Q\n" +
+		"q 10 0 0 10 92 600 cm /Im#c2 Do Q\n" +
+		"q 10 0 0 10 112 600 cm /Im#41 Do Q\n" +
+		"EMC\n" +
+		"/Span /P\xc2 BDC\n" +
+		"BT /F\xff1 12 Tf 72 720 Td (Hi) Tj ET\n" +
+		"EMC\n" +
+		"/Span <</MCID /\xe9x>> BDC EMC\n" +
+		"/Point\xc2 <</K\xc2 /V\xff>> DP\n" +
+		"q 10 0 0 10 132 600 cm BI /W 1 /H 1 /BPC 8 /CS /Dev\xc2 ID A EI Q"
+	return complAssemblePDF([]string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R" +
+			" /Resources << /Font << /F#ff1 7 0 R >> /ExtGState << /G#c2 << /LW 1 >> >>" +
+			" /XObject << /Im#c2 5 0 R /ImA 6 0 R >> /ColorSpace << /Dev#c2 /DeviceGray >>" +
+			" /Properties << /P#c2 << /MCID 1 >> >> >> >>\nendobj\n",
+		complStreamObj(4, "", content),
+		complStreamObj(5, "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 ", "A"),
+		complStreamObj(6, "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 ", "B"),
+		"7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+	}, "")
+}
+
 // objectSyntaxClassicPDF builds a one-page file with a classic xref table:
 // catalog 1, pages 2, page 3 whose /Annots lists every object from 5 up,
 // empty content stream 4, then bodies as objects 5, 6, ... written between
@@ -1879,10 +1911,12 @@ func TestGenerateFixtures(t *testing.T) {
 	// UTF-8 in typed positions (/BM, /ColorSpace), so they must parse
 	// without validation, as pdfdebug opens files.
 	nameFixtures := []struct {
-		name, variant string
+		name    string
+		content []byte
 	}{
-		{"pdf-names/invalid-utf8-names.pdf", ""},
-		{"pdf-names/invalid-utf8-names-changed.pdf", "changed"},
+		{"pdf-names/invalid-utf8-names.pdf", invalidUTF8NamesPDFContent("")},
+		{"pdf-names/invalid-utf8-names-changed.pdf", invalidUTF8NamesPDFContent("changed")},
+		{"pdf-names/raw-byte-name-tokens.pdf", rawByteNameTokensPDFContent()},
 	}
 	for _, fx := range nameFixtures {
 		t.Run(fx.name, func(t *testing.T) {
@@ -1892,7 +1926,7 @@ func TestGenerateFixtures(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(fx.name), 0755); err != nil {
 				t.Fatalf("mkdir %s: %v", filepath.Dir(fx.name), err)
 			}
-			if err := os.WriteFile(fx.name, invalidUTF8NamesPDFContent(fx.variant), 0644); err != nil {
+			if err := os.WriteFile(fx.name, fx.content, 0644); err != nil {
 				t.Fatalf("failed to create %s: %v", fx.name, err)
 			}
 			f, err := os.Open(fx.name)

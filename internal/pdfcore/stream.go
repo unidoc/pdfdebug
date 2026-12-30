@@ -316,7 +316,9 @@ func (d *DocumentState) decodeContentStreamLocked(nodeID string) (raw string, de
 }
 
 // tokenizeContentStream performs lexical tokenization of a PDF content stream,
-// producing tokens with type, value, and 1-based line/col positions.
+// producing tokens with type, value, and 1-based line/col positions. Values are
+// the source bytes, except that a name's bytes that are not valid UTF-8 are
+// written "#xx"; positions count source bytes.
 func tokenizeContentStream(raw string) []Token {
 	var tokens []Token
 	i := 0
@@ -443,7 +445,7 @@ func tokenizeContentStream(raw string) []Token {
 			for j < n && !isDelimOrWhitespace(raw[j]) {
 				j++
 			}
-			tokens = append(tokens, Token{Type: "name", Value: raw[i:j], Line: startLine, Col: startCol})
+			tokens = append(tokens, Token{Type: "name", Value: invalidBytesText(raw[i:j]), Line: startLine, Col: startCol})
 			col += j - i
 			i = j
 			continue

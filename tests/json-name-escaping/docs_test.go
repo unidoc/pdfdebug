@@ -32,6 +32,19 @@ func TestScriptingDocDescribesNameEscaping(t *testing.T) {
 	}
 }
 
+func TestScriptingDocDescribesStreamNameTokens(t *testing.T) {
+	sec := mdSection(readSource(t, "docs/cli/scripting.md"), "## Machine output")
+	if sec == "" {
+		t.Fatal("docs/cli/scripting.md has no `## Machine output` section")
+	}
+	sec = strings.Join(strings.Fields(sec), " ")
+	for _, want := range []string{"`tokenized`", "`raw`", "`/Im#41 Do`"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("scripting.md Machine output does not mention %s", want)
+		}
+	}
+}
+
 func TestChangelogRecordsNameEscaping(t *testing.T) {
 	s := readSource(t, "CHANGELOG.md")
 	rel := mdSection(s, "## [Unreleased]")

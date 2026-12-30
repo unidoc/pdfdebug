@@ -651,7 +651,7 @@ func TestValidateUA_DuplicateMCIDFindingsAreInContentOrder(t *testing.T) {
 
 func TestValidateUA_FileTextInMessagesIsQuotedASCII(t *testing.T) {
 	badFilter := "<< /Length 9 /Filter /Fo\xe9o >>\nstream\nnot-zlib!\nendstream"
-	res, _ := uaRun(t, uaContentPDF("/P <</MCID /\xe9x>> BDC EMC", badFilter))
+	res, _ := uaRun(t, uaContentPDF("/P <</MCID (\xe9x)>> BDC EMC", badFilter))
 	for _, id := range []string{"marked-content-balance", "mcid-in-parent-tree"} {
 		ps := uaFindings(res, id)
 		if len(ps) == 0 {
@@ -668,6 +668,14 @@ func TestValidateUA_FileTextInMessagesIsQuotedASCII(t *testing.T) {
 				t.Errorf("%s message %q, want the file text in quoted form", id, p.Message)
 			}
 		}
+	}
+}
+
+func TestValidateUA_NameTokenInMessageIsEscapedNotQuoted(t *testing.T) {
+	res, rep := uaRun(t, uaContentPDF("/P <</MCID /\xe9x>> BDC EMC"))
+	p := uaOnlyMessage(t, res, "mcid-in-parent-tree")
+	if want := fmt.Sprintf("page 1: BDC at %s has no readable MCID (/MCID /#e9x is not an integer); not checked against the ParentTree", uaLoc(t, rep, 0)); p.Message != want {
+		t.Errorf("message = %q, want %q", p.Message, want)
 	}
 }
 

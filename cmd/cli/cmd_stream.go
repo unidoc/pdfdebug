@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
@@ -411,9 +413,10 @@ func emitOps(inspector *pdfcore.Inspector, result *pdfcore.ContentStreamData, pa
 
 // classifyDo attaches resourceType + objectRef to a Do op when its name operand
 // resolves to a page XObject whose /Subtype is /Image or /Form. The operand is
-// #xx-decoded first, as the parser decodes resource keys. A name that does not
-// resolve, or whose /Subtype is neither, leaves the op unannotated (does not
-// crash, does not mislabel).
+// #xx-decoded first, as the parser decodes resource keys. One that does not
+// decode is looked up with its high bytes put back, then as spelled. A name
+// that does not resolve, or whose /Subtype is neither, leaves the op
+// unannotated (does not crash, does not mislabel).
 func classifyDo(line *opsLine, resources map[string]pdfcore.XObjectInfo) {
 	for _, p := range line.Params {
 		if len(p) == 0 || p[0] != '/' {
@@ -422,6 +425,11 @@ func classifyDo(line *opsLine, resources map[string]pdfcore.XObjectInfo) {
 		name := p[1:] // strip leading "/"
 		if decoded, err := pdfcpu_types.DecodeName(name); err == nil {
 			name = decoded
+		} else {
+			source := restoreHighBytes(name)
+			if _, ok := resources[source]; ok {
+				name = source
+			}
 		}
 		info, ok := resources[name]
 		if !ok {
@@ -436,7 +444,20 @@ func classifyDo(line *opsLine, resources map[string]pdfcore.XObjectInfo) {
 	}
 }
 
-// operandValues returns the raw token Value strings that make up a formatted
+// highByteEscape matches the "#xx" form a name token gives a byte that is not
+// valid UTF-8; such a byte is always 0x80 or above.
+var highByteEscape = regexp.MustCompile(`#[89a-f][0-9a-f]`)
+
+// restoreHighBytes returns name with each highByteEscape as the byte it stands
+// for and every other '#' kept.
+func restoreHighBytes(name string) string {
+	return highByteEscape.ReplaceAllStringFunc(name, func(m string) string {
+		b, _ := strconv.ParseUint(m[1:], 16, 8)
+		return string([]byte{byte(b)})
+	})
+}
+
+// operandValues returns the token Value strings that make up a formatted
 // line's operands: every token EXCEPT the trailing operator token (whose value
 // equals the line's Operator). Structural delimiter tokens ([ ] << >>) are
 // kept as raw values so array/dict operands (e.g. TJ, BDC) round-trip; a
