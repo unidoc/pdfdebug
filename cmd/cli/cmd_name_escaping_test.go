@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -165,5 +167,166 @@ func TestNameEscaping_PlainObject(t *testing.T) {
 		if got, ok := rows[key]; !ok || got != want {
 			t.Errorf("plain dump object row %q = %q (present %v), want %q\n%s", key, got, ok, want, stdout)
 		}
+	}
+}
+
+// nameTokensFixture is the path of the fixture whose content stream holds name
+// tokens with raw bytes that are not valid UTF-8.
+func nameTokensFixture(t *testing.T) string {
+	t.Helper()
+	return testdataPath(t, filepath.Join("pdf-names", "raw-byte-name-tokens.pdf"))
+}
+
+// nameTokensOps runs dump stream --ops on the name tokens fixture and returns
+// its lines.
+func nameTokensOps(t *testing.T) []opsLine {
+	t.Helper()
+	stdout, stderr, code := runDispatch(t, "dump", "stream", "--ops", "--page", "1", nameTokensFixture(t))
+	if code != 0 {
+		t.Fatalf("--ops exit %d\nstderr: %s", code, stderr)
+	}
+	var out []opsLine
+	for line := range strings.SplitSeq(strings.TrimRight(stdout, "\n"), "\n") {
+		var l opsLine
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			t.Fatalf("ops line does not decode: %v\n%s", err, line)
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func TestNameEscaping_OpsParamsOfRawByteNames(t *testing.T) {
+	want := map[string][][]string{
+		"gs": {{"/G#c2"}},
+		"Do": {{"/Im#c2"}, {"/Im#c2"}, {"/Im#41"}},
+		"Tf": {{"/F#ff1", "12"}},
+		"BDC": {
+			{"/Rect#c2", "<<", "/MCID", "0", "/Alt#c2", "/V#ff", "/Arr", "[", "/In#fe", "(x)", "]", ">>"},
+			{"/Span", "/P#c2"},
+			{"/Span", "<<", "/MCID", "/#e9x", ">>"},
+		},
+		"DP": {{"/Point#c2", "<<", "/K#c2", "/V#ff", ">>"}},
+	}
+	got := map[string][][]string{}
+	for _, l := range nameTokensOps(t) {
+		got[l.Op] = append(got[l.Op], l.Params)
+	}
+	for op, w := range want {
+		if !slices.EqualFunc(got[op], w, slices.Equal[[]string]) {
+			t.Errorf("%s params = %q, want %q", op, got[op], w)
+		}
+	}
+}
+
+func TestNameEscaping_OpsClassifiesRawByteDo(t *testing.T) {
+	var refs []string
+	for _, l := range nameTokensOps(t) {
+		if l.Op != "Do" {
+			continue
+		}
+		if l.ResourceType != "Image" {
+			t.Errorf("%q Do: resourceType %q, want Image", l.Params, l.ResourceType)
+		}
+		refs = append(refs, l.ObjectRef)
+	}
+	if want := []string{"5 0 R", "5 0 R", "6 0 R"}; !slices.Equal(refs, want) {
+		t.Errorf("Do objectRefs = %q, want %q", refs, want)
+	}
+}
+
+// A Do operand that does not decode finds the resource key with the operand's
+// source bytes, else the key spelled like the token.
+func TestNameEscaping_ClassifiesDoThatDoesNotDecode(t *testing.T) {
+	keys := func(names ...string) map[string]pdfcore.XObjectInfo {
+		m := map[string]pdfcore.XObjectInfo{}
+		for _, n := range names {
+			m[n] = pdfcore.XObjectInfo{Subtype: "Image", ObjectRef: n}
+		}
+		return m
+	}
+	cases := []struct {
+		param     string
+		resources map[string]pdfcore.XObjectInfo
+		want      string
+	}{
+		{"/A##c2", keys("A#\xc2"), "A#\xc2"},
+		{"/N#1#e9", keys("N#1\xe9"), "N#1\xe9"},
+		{"/Bad#z#41#e9", keys("Bad#z#41\xe9"), "Bad#z#41\xe9"},
+		{"/A##c2", keys("A#\xc2", "A##c2"), "A#\xc2"},
+		{"/A##c2", keys("A##c2"), "A##c2"},
+		{"/A##C2", keys("A#\xc2", "A##C2"), "A##C2"},
+		{"/A#", keys("A#"), "A#"},
+		{"/Im#c2", keys("Im#c2"), ""},
+	}
+	for _, tc := range cases {
+		line := opsLine{Op: "Do", Params: []string{tc.param}}
+		classifyDo(&line, tc.resources)
+		if line.ObjectRef != tc.want {
+			t.Errorf("%s Do finds key %q, want %q", tc.param, line.ObjectRef, tc.want)
+		}
+	}
+}
+
+func TestNameEscaping_XObjectFlagTakesPrintedDoOperand(t *testing.T) {
+	for _, l := range nameTokensOps(t) {
+		if l.Op != "Do" {
+			continue
+		}
+		arg := strings.TrimPrefix(l.Params[0], "/")
+		stdout, stderr, code := runDispatch(t, "dump", "stream", "--raw", "--xobject", arg, "--page", "1", nameTokensFixture(t))
+		if code != 0 {
+			t.Errorf("--xobject %q exit %d, want 0\nstderr: %s", arg, code, stderr)
+			continue
+		}
+		if want := map[string]string{"5 0 R": "A", "6 0 R": "B"}[l.ObjectRef]; stdout != want {
+			t.Errorf("--xobject %q wrote %q, want %q, the data of %s", arg, stdout, want, l.ObjectRef)
+		}
+	}
+}
+
+func TestNameEscaping_PlainStreamOfRawByteNames(t *testing.T) {
+	stdout, stderr, code := runDispatch(t, "dump", "stream", "--page", "1", nameTokensFixture(t))
+	if code != 0 {
+		t.Fatalf("dump stream exit %d\nstderr: %s", code, stderr)
+	}
+	if !utf8.ValidString(stdout) {
+		t.Errorf("plain dump stream is not valid UTF-8:\n%q", stdout)
+	}
+	lines := strings.Split(stdout, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	for _, want := range []string{
+		"/Rect#c2 << /MCID 0 /Alt#c2 /V#ff /Arr [ /In#fe (x) ] >> BDC",
+		"/G#c2 gs",
+		"/Im#c2 Do",
+		"/Im#41 Do",
+		"/Span /P#c2 BDC",
+		"/F#ff1 12 Tf",
+		"/Point#c2 << /K#c2 /V#ff >> DP",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("plain dump stream has no line %q:\n%q", want, stdout)
+		}
+	}
+}
+
+func TestNameEscaping_RawStreamKeepsNameBytes(t *testing.T) {
+	stdout, stderr, code := runDispatch(t, "dump", "stream", "--raw", "--page", "1", nameTokensFixture(t))
+	if code != 0 {
+		t.Fatalf("--raw exit %d\nstderr: %s", code, stderr)
+	}
+	for _, want := range []string{"/G\xc2 gs", "/F\xff1 12 Tf", "<</MCID /\xe9x>> BDC", "/Im#c2 Do", "/Im#41 Do"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("--raw does not hold the bytes %q", want)
+		}
+	}
+	pdf, err := os.ReadFile(nameTokensFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pdf), "stream\n"+stdout+"\nendstream") {
+		t.Errorf("--raw is not the whole stream of the file:\n%q", stdout)
 	}
 }

@@ -115,6 +115,42 @@ func TestJSONOutputHasNoReplacementCharacter(t *testing.T) {
 	}
 }
 
+// The raw field of dump stream --json is the stream as text, so it shows
+// U+FFFD for a raw byte of a name; nothing else in these outputs does.
+func TestNameTokenOutputHasNoReplacementCharacter(t *testing.T) {
+	requireFixtures(t)
+	t.Run("dump stream --json", func(t *testing.T) {
+		v := obj(t, runJSON(t, 0, "dump", "stream", "--json", "--page", "1", tokensPDF), "output")
+		if !strings.ContainsRune(str(v, "raw"), '\uFFFD') {
+			t.Errorf("raw holds no U+FFFD, want the stream as text: %q", str(v, "raw"))
+		}
+		delete(v, "raw")
+		for _, p := range replacementPaths(v, "$") {
+			t.Errorf("U+FFFD at %s", p)
+		}
+	})
+	t.Run("dump stream --ops", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "dump", "stream", "--ops", "--page", "1", tokensPDF)
+		if code != 0 {
+			t.Fatalf("exit %d, want 0\nstderr: %s", code, stderr)
+		}
+		for i, line := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
+			var v any
+			if err := json.Unmarshal([]byte(line), &v); err != nil {
+				t.Fatalf("output line %d does not decode: %v\n%s", i+1, err, line)
+			}
+			for _, p := range replacementPaths(v, fmt.Sprintf("line %d", i+1)) {
+				t.Errorf("U+FFFD at %s", p)
+			}
+		}
+	})
+	t.Run("dump structure --json", func(t *testing.T) {
+		for _, p := range replacementPaths(runJSON(t, 0, "dump", "structure", "--json", tokensPDF), "$") {
+			t.Errorf("U+FFFD at %s", p)
+		}
+	})
+}
+
 // helpCommands returns the commands the Commands block of `pdfdebug --help`
 // names: "dump <resource>", "validate" and "diff".
 func helpCommands(t *testing.T) []string {

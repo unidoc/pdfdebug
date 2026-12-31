@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
@@ -902,6 +904,115 @@ func TestTokenizeContentStreamLineCol(t *testing.T) {
 	// ET at line 3, col 1
 	if tokens[4].Line != 3 || tokens[4].Col != 1 {
 		t.Errorf("ET: Line=%d Col=%d, want Line=3 Col=1", tokens[4].Line, tokens[4].Col)
+	}
+}
+
+// nameValues returns the values of the name tokens in toks, in order.
+func nameValues(toks []Token) []string {
+	var out []string
+	for _, tk := range toks {
+		if tk.Type == "name" {
+			out = append(out, tk.Value)
+		}
+	}
+	return out
+}
+
+func TestTokenizeContentStream_InvalidNameBytesAsHashHex(t *testing.T) {
+	cases := []struct {
+		name, input string
+		want        []string
+	}{
+		{"gs operand", "/G\xc2 gs", []string{"/G#c2"}},
+		{"Do operand", "/Im\xc2 Do", []string{"/Im#c2"}},
+		{"byte before a digit", "/F\xff1 12 Tf", []string{"/F#ff1"}},
+		{"BDC tag", "/Rect\xc2 <</MCID 0>> BDC", []string{"/Rect#c2", "/MCID"}},
+		{"BDC property list name", "/Span /P\xc2 BDC", []string{"/Span", "/P#c2"}},
+		{"dictionary and array", "/Pt <</Alt\xc2 /V\xff /Arr [/In\xfe (x)]>> DP", []string{"/Pt", "/Alt#c2", "/V#ff", "/Arr", "/In#fe"}},
+		{"inline image dictionary", "BI /CS /Dev\xc2 ID A EI", []string{"/CS", "/Dev#c2"}},
+		{"next to valid UTF-8", "/Mix\xc2\xc3\xa9 gs", []string{"/Mix#c2\xc3\xa9"}},
+		{"half raw, half escaped character", "/Half\xc3#a9 gs", []string{"/Half#c3#a9"}},
+		{"after a broken escape", "/Bad#z\xc2 gs", []string{"/Bad#z#c2"}},
+		{"after a lone #", "/A#\xc2 gs", []string{"/A##c2"}},
+		{"after # and one digit", "/A#4\xc2 gs", []string{"/A#4#c2"}},
+		{"cut at the end of the stream", "/Cut\xc3", []string{"/Cut#c3"}},
+		{"character split by a newline", "/Cut\xc3\n\xa9 gs", []string{"/Cut#c3"}},
+		{"raw and escaped spelling of one name", "/Im\xc2 Do /Im#c2 Do", []string{"/Im#c2", "/Im#c2"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nameValues(tokenizeContentStream(tc.input)); !slices.Equal(got, tc.want) {
+				t.Errorf("name tokens of %q = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTokenizeContentStream_ValidNamesKeepTheirSpelling(t *testing.T) {
+	for _, name := range []string{"/Im#c2", "/Im#C2", "/Im#41", "/Na#23me#20x", "/Sp\xc3\xa9", "/P#zz", "/A#", "/"} {
+		if got := nameValues(tokenizeContentStream(name + " gs")); !slices.Equal(got, []string{name}) {
+			t.Errorf("name tokens of %q = %q, want the name as written", name, got)
+		}
+	}
+}
+
+func TestTokenizeContentStream_OtherTokensKeepInvalidBytes(t *testing.T) {
+	cases := []struct{ name, input, typ, value string }{
+		{"literal string", "(caf\xe9) Tj", "string", "(caf\xe9)"},
+		{"hex string", "<41\xe9> Tj", "string", "<41\xe9>"},
+		{"comment", "% caf\xe9 /N\xc2\nq", "comment", "% caf\xe9 /N\xc2"},
+		{"inline image data", "BI /W 1 ID /D\xc2 EI", "string", "/D\xc2"},
+		{"malformed operator", "q \xc2op", "operator", "\xc2op"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			toks := tokenizeContentStream(tc.input)
+			if !slices.ContainsFunc(toks, func(tk Token) bool { return tk.Type == tc.typ && tk.Value == tc.value }) {
+				t.Errorf("tokens of %q = %+v, want a %s token %q", tc.input, toks, tc.typ, tc.value)
+			}
+		})
+	}
+}
+
+func TestTokenizeContentStream_PositionsCountSourceBytes(t *testing.T) {
+	toks := tokenizeContentStream("/G\xc2 gs /Im\xc2\xff Do\n/F\xff1 12 Tf")
+	want := []struct {
+		typ       string
+		line, col int
+	}{{"name", 1, 1}, {"operator", 1, 5}, {"name", 1, 8}, {"operator", 1, 14}, {"name", 2, 1}, {"number", 2, 6}, {"operator", 2, 9}}
+	if len(toks) != len(want) {
+		t.Fatalf("got %d tokens %+v, want %d", len(toks), toks, len(want))
+	}
+	for i, w := range want {
+		if toks[i].Type != w.typ || toks[i].Line != w.line || toks[i].Col != w.col {
+			t.Errorf("token %d = %+v, want %s at line %d col %d", i, toks[i], w.typ, w.line, w.col)
+		}
+	}
+}
+
+// A printed name token is valid UTF-8 and means the same name as its source:
+// it decodes to the same bytes, or neither decodes, and gives the same tag.
+func TestTokenizeContentStream_NameTokenDecodesLikeItsSource(t *testing.T) {
+	for _, in := range nameTextInputs() {
+		if strings.ContainsFunc(in, func(r rune) bool { return r < 0x80 && isDelimOrWhitespace(byte(r)) }) {
+			continue
+		}
+		toks := tokenizeContentStream("/" + in)
+		if len(toks) != 1 || toks[0].Type != "name" {
+			t.Fatalf("tokens of %q = %+v, want one name", "/"+in, toks)
+		}
+		out := toks[0].Value
+		if !utf8.ValidString(out) {
+			t.Fatalf("name token of %q = %q is not valid UTF-8", "/"+in, out)
+		}
+		src, srcErr := pdfcpu_types.DecodeName(in)
+		got, gotErr := pdfcpu_types.DecodeName(strings.TrimPrefix(out, "/"))
+		if got != src || (gotErr == nil) != (srcErr == nil) {
+			t.Fatalf("name token %q decodes to %q (%v), its source %q to %q (%v)", out, got, gotErr, "/"+in, src, srcErr)
+		}
+		if a, b := tagText(out), tagText("/"+in); a != b {
+			t.Fatalf("tag of %q = %q, of its source %q = %q", out, a, "/"+in, b)
+		}
 	}
 }
 

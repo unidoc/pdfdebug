@@ -587,7 +587,8 @@ type StreamInfo struct {
 	Filters []string `json:"filters"`
 }
 
-// Token is a single lexical token from a content stream.
+// Token is a single lexical token from a content stream. Value is the source
+// text; in a name, each byte that is not valid UTF-8 is written "#xx".
 type Token struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`

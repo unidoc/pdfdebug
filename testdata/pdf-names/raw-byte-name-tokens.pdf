@@ -1,0 +1,57 @@
+%PDF-1.4
+%âãÏÓ
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F#ff1 7 0 R >> /ExtGState << /G#c2 << /LW 1 >> >> /XObject << /Im#c2 5 0 R /ImA 6 0 R >> /ColorSpace << /Dev#c2 /DeviceGray >> /Properties << /P#c2 << /MCID 1 >> >> >> >>
+endobj
+4 0 obj
+<< /Length 327 >>
+stream
+/RectÂ <</MCID 0 /AltÂ /Vÿ /Arr [/Inþ (x)]>> BDC
+q /GÂ gs 10 0 0 10 72 600 cm /ImÂ Do Q
+q 10 0 0 10 92 600 cm /Im#c2 Do Q
+q 10 0 0 10 112 600 cm /Im#41 Do Q
+EMC
+/Span /PÂ BDC
+BT /Fÿ1 12 Tf 72 720 Td (Hi) Tj ET
+EMC
+/Span <</MCID /éx>> BDC EMC
+/PointÂ <</KÂ /Vÿ>> DP
+q 10 0 0 10 132 600 cm BI /W 1 /H 1 /BPC 8 /CS /DevÂ ID A EI Q
+endstream
+endobj
+5 0 obj
+<< /Length 1 /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 >>
+stream
+A
+endstream
+endobj
+6 0 obj
+<< /Length 1 /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 >>
+stream
+B
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000400 00000 n 
+0000000778 00000 n 
+0000000922 00000 n 
+0000001066 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1136
+%%EOF

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -610,6 +611,139 @@ func TestNameEscaping_PropertyListMessages(t *testing.T) {
 	}
 }
 
+// A message that quotes a name token shows a byte that is not valid UTF-8 as
+// #xx.
+func TestNameEscaping_NameTokenInMessages(t *testing.T) {
+	cases := []struct {
+		name, content, errPrefix string
+	}{
+		{"/MCID is a name", "/Span <</MCID /\xe9x>> BDC EMC", "/MCID /#e9x is not an integer"},
+		{"property list name does not decode", "/Span /P#\xc2 BDC EMC", "property list name /P##c2 does not decode: "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, _ := scanTokens(noProps(t), tc.content)
+			if len(rows) != 1 || rows[0].MCID != -1 {
+				t.Fatalf("rows = %+v, want one with MCID -1", rows)
+			}
+			if !strings.HasPrefix(rows[0].Err, tc.errPrefix) {
+				t.Errorf("error = %q, want it to start %q", rows[0].Err, tc.errPrefix)
+			}
+		})
+	}
+}
+
+func TestNameEscaping_PropertyListLookupTakesDecodedName(t *testing.T) {
+	for content, key := range map[string]string{
+		"/Span /P#23x BDC EMC": "P#x",
+		"/Span /P\xc2 BDC EMC": "P\xc2",
+		"/Span /P#c2 BDC EMC":  "P\xc2",
+	} {
+		props := func(name string) (pdfcpu_types.Object, error) {
+			if name != key {
+				t.Errorf("%q looks up property list %q, want %q", content, name, key)
+			}
+			return pdfcpu_types.Integer(4), nil
+		}
+		rows, _ := scanTokens(props, content)
+		if len(rows) != 1 || rows[0].MCID != 4 || rows[0].Err != "" {
+			t.Errorf("%q: rows = %+v, want one with MCID 4 and no error", content, rows)
+		}
+	}
+}
+
+// openNameTokensFixture opens testdata/pdf-names/raw-byte-name-tokens.pdf in a
+// new tab and returns the inspector and tab ID.
+func openNameTokensFixture(t *testing.T) (*Inspector, string) {
+	t.Helper()
+	ins := NewInspector()
+	const tab = "tokens"
+	if _, err := ins.Open(tab, filepath.Join(testdataDir(t), "pdf-names", "raw-byte-name-tokens.pdf")); err != nil {
+		t.Fatalf("open pdf-names/raw-byte-name-tokens.pdf: %v", err)
+	}
+	t.Cleanup(func() { _ = ins.Close(tab) })
+	return ins, tab
+}
+
+// nameTokensFixtureNames lists the name tokens of the fixture's content stream
+// as they print, in order.
+var nameTokensFixtureNames = []string{
+	"/Rect#c2", "/MCID", "/Alt#c2", "/V#ff", "/Arr", "/In#fe",
+	"/G#c2", "/Im#c2", "/Im#c2", "/Im#41",
+	"/Span", "/P#c2", "/F#ff1",
+	"/Span", "/MCID", "/#e9x",
+	"/Point#c2", "/K#c2", "/V#ff",
+	"/W", "/H", "/BPC", "/CS", "/Dev#c2",
+}
+
+func TestNameEscaping_ContentStreamNameTokens(t *testing.T) {
+	ins, tab := openNameTokensFixture(t)
+	cs, err := ins.GetContentStream(tab, "obj:0:4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs.Error != "" {
+		t.Fatalf("Error = %q", cs.Error)
+	}
+	if got := nameValues(cs.Tokenized); !slices.Equal(got, nameTokensFixtureNames) {
+		t.Errorf("Tokenized names = %q\nwant %q", got, nameTokensFixtureNames)
+	}
+	var formatted []Token
+	for _, fl := range cs.Formatted {
+		formatted = append(formatted, fl.Tokens...)
+	}
+	if got := nameValues(formatted); !slices.Equal(got, nameTokensFixtureNames) {
+		t.Errorf("Formatted names = %q\nwant %q", got, nameTokensFixtureNames)
+	}
+}
+
+func TestNameEscaping_ContentStreamRawKeepsBytes(t *testing.T) {
+	ins, tab := openNameTokensFixture(t)
+	cs, err := ins.GetContentStream(tab, "obj:0:4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := ins.GetPageContentStream(tab, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, raw := range map[string]string{"GetContentStream": cs.Raw, "GetPageContentStream": page.Raw} {
+		for _, want := range []string{"/G\xc2 gs", "/F\xff1 12 Tf", "/Im#c2 Do"} {
+			if !strings.Contains(raw, want) {
+				t.Errorf("%s Raw does not hold %q", what, want)
+			}
+		}
+	}
+}
+
+// The marked-content rows are the same whether the structure scan reads the
+// tokens from the stream cache or tokenizes the stream itself.
+func TestNameEscaping_StructureOfRawByteNameTokens(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		ins, tab := openNameTokensFixture(t)
+		if cached {
+			if _, err := ins.GetContentStream(tab, "obj:0:4"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows := mustPage(t, getStructure(t, ins, tab), 1).ContentMCIDs
+		want := []struct {
+			tag  string
+			mcid int
+			err  string
+		}{{"Rect#c2", 0, ""}, {"Span", 1, ""}, {"Span", -1, "/MCID /#e9x is not an integer"}}
+		if len(rows) != len(want) {
+			t.Fatalf("cached %v: rows = %+v, want %d", cached, rows, len(want))
+		}
+		for i, w := range want {
+			if rows[i].Tag != w.tag || rows[i].MCID != w.mcid || rows[i].Err != w.err || rows[i].Depth != 1 {
+				t.Errorf("cached %v: row %d = tag %q MCID %d error %q depth %d, want %q %d %q 1",
+					cached, i, rows[i].Tag, rows[i].MCID, rows[i].Err, rows[i].Depth, w.tag, w.mcid, w.err)
+			}
+		}
+	}
+}
+
 func TestNameEscaping_ImageIndexEntryWarnings(t *testing.T) {
 	ins, doc := openUnvalidated(t, rawPDF(
 		rawObj{1, rawCatalog},
@@ -776,6 +910,9 @@ func TestNameEscaping_MarkedContentTagDecoded(t *testing.T) {
 		{"/Sp#c2 <</MCID 0>> BDC EMC", "Sp#c2"},
 		{"/P#zz <</MCID 0>> BDC EMC", "P#zz"},
 		{"/A#41 BDC EMC", "AA"},
+		{"/Half\xc3#a9 <</MCID 0>> BDC EMC", "Half\xc3\xa9"},
+		{"/Mix\xc2\xc3\xa9 <</MCID 0>> BDC EMC", "Mix#c2#c3#a9"},
+		{"/Bad#z\xc2 <</MCID 0>> BDC EMC", "Bad#z#c2"},
 	}
 	for _, c := range cases {
 		rows, _ := scanTokens(noProps(t), c.content)

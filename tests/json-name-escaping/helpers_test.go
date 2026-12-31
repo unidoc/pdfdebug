@@ -23,6 +23,7 @@ import (
 const (
 	namesPDF   = "testdata/pdf-names/invalid-utf8-names.pdf"
 	changedPDF = "testdata/pdf-names/invalid-utf8-names-changed.pdf"
+	tokensPDF  = "testdata/pdf-names/raw-byte-name-tokens.pdf"
 )
 
 // projectRoot walks up from the working directory to the main module.
@@ -59,7 +60,7 @@ func readSource(t *testing.T, relPath string) string {
 // requireFixtures fails when a names fixture is not on disk.
 func requireFixtures(t *testing.T) {
 	t.Helper()
-	for _, p := range []string{namesPDF, changedPDF} {
+	for _, p := range []string{namesPDF, changedPDF, tokensPDF} {
 		if _, err := os.Stat(filepath.Join(projectRoot(t), p)); err != nil {
 			t.Fatalf("fixture %s is missing: generate it with go test -run TestGenerateFixtures in testdata/ and commit it", p)
 		}
