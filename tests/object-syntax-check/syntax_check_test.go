@@ -299,13 +299,13 @@ func TestSyntaxProfile_HelpLine(t *testing.T) {
 	}
 }
 
-func TestSyntaxProfile_UnknownProfileListsAllFour(t *testing.T) {
+func TestSyntaxProfile_UnknownProfileListsAllFive(t *testing.T) {
 	_, stderr, ec := runCLI(t, "validate", "--profile", "bogus", fixture(t, "minimal.pdf"))
 	if ec != 2 {
 		t.Errorf("exit %d, want 2", ec)
 	}
-	if !strings.Contains(stderr, "valid profiles: pdfa-1b, pdfua-1-structural, pdfcpu, syntax") {
-		t.Errorf("stderr must list the four valid profiles: %q", stderr)
+	if !strings.Contains(stderr, "valid profiles: pdfa-1b, pdfua-1-structural, pdfua-2-structural, pdfcpu, syntax") {
+		t.Errorf("stderr must list the five valid profiles: %q", stderr)
 	}
 }
 

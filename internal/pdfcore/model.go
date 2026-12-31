@@ -855,6 +855,10 @@ type StructureReport struct {
 	// roleMapNotName maps each printed /RoleMap key whose value is not a name
 	// to that value's kind ("a string", "an integer", ...).
 	roleMapNotName map[string]string
+
+	// Set only when the walk reads namespaces.
+	namespacesErr string    // the read of /Namespaces failed
+	nsProblems    []ruleHit // findings on namespace dictionaries, in walk order
 }
 
 // RoleMapEntry is one /RoleMap mapping from a structure type to another.
@@ -904,6 +908,14 @@ type StructElem struct {
 	readErr       string       // the guarded read of the element failed
 	roleErr       string       // why the /RoleMap walk of /S stopped (cycle, empty name); "" otherwise
 	roleNames     []string     // printed names of the /RoleMap walk that struct-type-standard reads (see keyRoleNames); nil when S is ""
+
+	// Set only when the walk reads namespaces.
+	nsErr       string // why /NS is not a reference to a namespace dictionary; "" when it is, or is absent
+	nsRead      bool   // /NS was read, or is absent
+	nsReadErr   string // the guarded read of /NS or the type walk failed
+	nsTargetErr string // the first unusable /RoleMapNS target namespace in a direct namespace dictionary; "" when there is none
+	nsTypeErr   string // why the type is not standard in its namespace, as a clause after the element's name; "" when it is
+	nsWalked    bool   // nsTypeErr was decided
 }
 
 // StructPage is one numbered page of a StructureReport: its ParentTree array

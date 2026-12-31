@@ -18,8 +18,8 @@ import (
 // subset wording, and the two structural profile lines stay as they were.
 func TestProfileRuleLines_PdfcpuLineAndUnchangedStructuralLines(t *testing.T) {
 	lines := profileRuleLines()
-	if len(lines) != 4 {
-		t.Fatalf("profileRuleLines() = %d lines, want one per profile (4):\n%s", len(lines), strings.Join(lines, "\n"))
+	if len(lines) != 5 {
+		t.Fatalf("profileRuleLines() = %d lines, want one per profile (5):\n%s", len(lines), strings.Join(lines, "\n"))
 	}
 	for i, profile := range []string{pdfcore.ProfilePDFA1B, pdfcore.ProfilePDFUA1Structural} {
 		rules := pdfcore.ProfileRules(profile)
@@ -34,7 +34,7 @@ func TestProfileRuleLines_PdfcpuLineAndUnchangedStructuralLines(t *testing.T) {
 			t.Errorf("help line for %s changed:\n got %q\nwant %q", profile, lines[i], want)
 		}
 	}
-	line := lines[2]
+	line := lines[3]
 	if !strings.HasPrefix(line, "  pdfcpu checks 2 rules: pdfcpu-validator, pdfcpu-notices") {
 		t.Errorf("pdfcpu help line = %q, want it to start with %q", line, "  pdfcpu checks 2 rules: pdfcpu-validator, pdfcpu-notices")
 	}

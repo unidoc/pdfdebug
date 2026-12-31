@@ -173,7 +173,7 @@ func TestPdfcpuProfile_UnknownProfileMessageListsIt(t *testing.T) {
 	if ec != 2 {
 		t.Errorf("unknown profile exit %d, want 2", ec)
 	}
-	if !strings.Contains(stderr, "pdfa-1b, pdfua-1-structural, pdfcpu") {
-		t.Errorf("unknown-profile message must list all three profiles:\n%s", stderr)
+	if !strings.Contains(stderr, "pdfa-1b, pdfua-1-structural, pdfua-2-structural, pdfcpu") {
+		t.Errorf("unknown-profile message must list every profile up to pdfcpu:\n%s", stderr)
 	}
 }

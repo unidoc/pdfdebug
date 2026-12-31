@@ -36,6 +36,10 @@ marked content of each page: balanced BMC/BDC and EMC, MCIDs that are unique,
 not nested and reachable through the ParentTree. A file with no finding from
 any of them can still fail PDF/UA, so a clean run is not a verdict; use
 veraPDF for that.
+For a PDF 2.0 file tagged for PDF/UA-2 use `--profile pdfua-2-structural`
+instead: it runs the same checks and one on the namespaces elements name, and
+judges each `/S` in the namespace its element names, so `Title` or a type mapped
+through `/RoleMapNS` is accepted where PDF 2.0 accepts it.
 `pdfdebug --help` lists the current rules of each profile.
 
 ### Find objects that fail to parse
@@ -92,7 +96,8 @@ Branch on the exit code first and read `summary` from the JSON second. Under
 `pdfua-1-structural`, `mcid-in-parent-tree`, `struct-elem-type`,
 `struct-type-standard` and `objr-struct-parent` report errors and exit 1; the other rules report warnings, and one of those that could
 not run reports info; both exit 0. An error rule that could not run also
-reports info but exits 1. The full script is under
+reports info but exits 1. `pdfua-2-structural` has the same error rules. The
+full script is under
 [Exit codes](cli/scripting.md#exit-codes).
 
 ## Commands
@@ -160,7 +165,7 @@ synopsis on its reference page shows which of them it takes.
 - `--name NAME` - for `dump embedded`, extract the named file's bytes to stdout.
 - `--export-cms FILE` / `--export-certs DIR` - for `dump signatures`, write the CMS or the chain certificates to files.
 - `--field NAME` - for `dump signatures`, pick the signature field to export.
-- `--profile` - for `validate`, select the profile: `pdfa-1b` (default), `pdfua-1-structural`, `--profile pdfcpu` for pdfcpu's own relaxed validator on a separate parse (its notice list is partial), or `--profile syntax` for every object re-read with pdfcpu's strict parser (see [`validate`](cli/validate-and-diff.md#validate)).
+- `--profile` - for `validate`, select the profile: `pdfa-1b` (default), `pdfua-1-structural`, `pdfua-2-structural` for a file tagged for PDF/UA-2, `--profile pdfcpu` for pdfcpu's own relaxed validator on a separate parse (its notice list is partial), or `--profile syntax` for every object re-read with pdfcpu's strict parser (see [`validate`](cli/validate-and-diff.md#validate)).
 - `--full` - for `diff`, include unchanged nodes in the output.
 - `--password[=VALUE]` - every command: the password of an encrypted file. `--password=VALUE` passes it inline (with a warning on stderr); a bare `--password` prompts on the terminal with echo off and never reads stdin. Without it, the empty password is tried. See [Passwords](cli/scripting.md#passwords).
 - `--help` / `-h` - show usage. Every command also accepts `--help`.

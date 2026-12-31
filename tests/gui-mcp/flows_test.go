@@ -3,7 +3,6 @@
 package guimcp_test
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -157,18 +156,7 @@ func TestDiffHeaderKeepsALongPickedNameOnOneLine(t *testing.T) {
 	a.click(`[data-testid="diff-pick-file"]`)
 	a.waitFor("the diff header", func() bool { return a.visible(`[data-testid="diff-right-label"]`) })
 
-	panelWidth := func() float64 {
-		var w float64
-		a.mustJS(`return document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().width;`, &w)
-		return w
-	}
-	// The tree pane keeps its share of the window, so scaling the window by the
-	// panel's width gives a panel of about 500px whatever pane width is stored.
-	width, height := a.windowSize()
-	a.resizeWindow(max(800, int(math.Ceil(float64(width)*500/panelWidth()))), height)
-	if w := panelWidth(); w < 450 || w > 640 {
-		t.Fatalf("detail panel is %.0fpx wide, want 450 to 640 for this check; drag the tree pane back to about 300px", w)
-	}
+	a.narrowDetailPanel()
 
 	type headerLayout struct {
 		PanelRight float64        `json:"panelRight"`
@@ -258,20 +246,7 @@ func TestValidateUAFindingSelectsTheAnnotation(t *testing.T) {
 	a := launch(t)
 	a.openFixtures("ua-structural-objr-wrong-element.pdf")
 
-	a.click(`[data-testid="detail-tab-validate"]`)
-	a.waitFor("the Validate pane", func() bool { return a.visible(`[data-testid="detail-pane-validate"]`) })
-	// A click on the select opens WebKit's native popup, so the value is set
-	// through the native setter and a bubbling change event reaches React.
-	var profile string
-	a.mustJS(`const s = document.querySelector('[data-testid="validate-profile"]');
-		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'pdfua-1-structural');
-		s.dispatchEvent(new Event('change', { bubbles: true }));
-		return s.value;`, &profile)
-	if profile != "pdfua-1-structural" {
-		t.Fatalf("Validate profile = %q, want pdfua-1-structural", profile)
-	}
-
-	a.click(`[data-testid="validate-run"]`)
+	a.runValidateProfile("pdfua-1-structural")
 	const finding = `Array.from(document.querySelectorAll('[data-testid="validate-group-error"] [data-testid="validate-problem"]')).find(r => r.textContent.includes('Annot/Link 13 0 R, named by an OBJR of structure element 14 0 R'))`
 	a.waitFor("the objr-struct-parent error", func() bool {
 		var found bool
@@ -292,6 +267,61 @@ func TestValidateUAFindingSelectsTheAnnotation(t *testing.T) {
 		err := a.js(`const el = document.querySelector('[role="treeitem"][aria-selected="true"] [data-testid="tree-node"]'); return el ? el.getAttribute('data-node-id') : '';`, &id)
 		return err == nil && (id == "obj:0:13" || strings.HasSuffix(id, ">obj:0:13"))
 	})
+}
+
+func TestValidateUA2FindingSelectsTheStructureElement(t *testing.T) {
+	a := launch(t)
+	a.openFixtures("ua2-structural-same-namespace-mapping.pdf")
+
+	a.runValidateProfile("pdfua-2-structural")
+	const finding = `Array.from(document.querySelectorAll('[data-testid="validate-group-error"] [data-testid="validate-problem"]')).find(r => r.textContent.includes('is role mapped to /Bar in the same namespace'))`
+	a.waitFor("the struct-type-standard error", func() bool {
+		var found bool
+		err := a.js(`return !!`+finding+`;`, &found)
+		return err == nil && found
+	})
+
+	a.clickFound("the struct-type-standard error", finding)
+	a.waitFor("the structure element 12 0 R selected in the tree", func() bool {
+		var id string
+		err := a.js(`const el = document.querySelector('[role="treeitem"][aria-selected="true"] [data-testid="tree-node"]'); return el ? el.getAttribute('data-node-id') : '';`, &id)
+		return err == nil && (id == "obj:0:12" || strings.HasSuffix(id, ">obj:0:12"))
+	})
+}
+
+func TestValidateRuleListIsReadableInANarrowWindow(t *testing.T) {
+	a := launch(t)
+	a.openFixtures("ua2-structural-clean.pdf")
+
+	a.runValidateProfile("pdfua-2-structural")
+	a.waitFor("the Rules checked control", func() bool { return a.visible(`[data-testid="validate-rules-toggle"]`) })
+	a.click(`[data-testid="validate-rules-toggle"]`)
+	a.waitFor("the rule list", func() bool { return a.count(`[data-testid="validate-rule"]`) > 0 })
+	a.narrowDetailPanel()
+
+	var list struct {
+		PanelRight float64 `json:"panelRight"`
+		Rules      []struct {
+			ID    string  `json:"id"`
+			Width float64 `json:"width"`
+			Right float64 `json:"right"`
+		} `json:"rules"`
+	}
+	a.mustJS(`return {
+		panelRight: document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().right,
+		rules: Array.from(document.querySelectorAll('[data-testid="validate-rule"]')).map(row => {
+			const r = row.lastElementChild.getBoundingClientRect();
+			return {id: row.firstElementChild.textContent, width: r.width, right: r.right};
+		}),
+	};`, &list)
+	if len(list.Rules) != 11 {
+		t.Errorf("rule list has %d rows, want 11", len(list.Rules))
+	}
+	for _, r := range list.Rules {
+		if r.Width < 100 || r.Right > list.PanelRight {
+			t.Errorf("description of %s is %.0fpx wide and ends at %.0fpx, want at least 100px inside the panel, which ends at %.0fpx", r.ID, r.Width, r.Right, list.PanelRight)
+		}
+	}
 }
 
 func TestOpenEncryptedFileThroughThePasswordDialog(t *testing.T) {

@@ -17,9 +17,9 @@ import (
 // Severity classifies a Problem. It is a fixed property declared per rule in
 // the registry (never computed per run). An "error" rule gates the CLI exit
 // code, both through its findings and when it could not be evaluated; a
-// "warning" rule never gates. Every PDF/A-1b rule is "error"; PDF/UA-1 rules
-// are "error" or "warning" per rule. "info" is reserved for the degraded-rule
-// signal.
+// "warning" rule never gates. Every PDF/A-1b rule is "error"; PDF/UA-1 and
+// PDF/UA-2 rules are "error" or "warning" per rule. "info" is reserved for the
+// degraded-rule signal.
 type Severity = string
 
 // Profile names the bounded, versioned rule subset selected for a run. Exactly
@@ -32,6 +32,10 @@ const (
 	// balance, uniqueness and nesting rules (warning), ParentTree reachability,
 	// /S, role mapping and OBJR /StructParent link rules (error).
 	ProfilePDFUA1Structural = "pdfua-1-structural"
+	// ProfilePDFUA2Structural is the PDF/UA-2 structural subset: the rules of
+	// ProfilePDFUA1Structural with structure types judged by namespace, and a
+	// rule on the namespaces elements name (warning).
+	ProfilePDFUA2Structural = "pdfua-2-structural"
 	// ProfilePdfcpu runs pdfcpu's own relaxed validator on a separate parse of
 	// the file: pdfcpu-validator (error) holds its fatal problem and
 	// pdfcpu-notices (warning) the notices from its validation report.
@@ -44,7 +48,7 @@ const (
 
 // ValidProfiles lists every accepted --profile value, in display order. Used by
 // the CLI to report an unknown profile and by callers to enumerate choices.
-var ValidProfiles = []string{ProfilePDFA1B, ProfilePDFUA1Structural, ProfilePdfcpu, ProfileSyntax}
+var ValidProfiles = []string{ProfilePDFA1B, ProfilePDFUA1Structural, ProfilePDFUA2Structural, ProfilePdfcpu, ProfileSyntax}
 
 // DisclaimerText is the always-visible honesty guardrail. It states
 // plainly that the checks are structural only and defers authoritative
@@ -163,10 +167,10 @@ type rule struct {
 
 // ruleRegistry is the single source of truth for the bounded structural rule
 // set. PDF/A-1b rules are all "error" (they gate the CLI exit code). PDF/UA-1
-// mcid-in-parent-tree, struct-elem-type, struct-type-standard and
-// objr-struct-parent are "error" and gate, matching the faults veraPDF fails a
-// file on; the catalog rules and the balance, uniqueness and nesting rules are
-// "warning" (they do not gate). The syntax profile's object-unreadable,
+// and PDF/UA-2 mcid-in-parent-tree, struct-elem-type, struct-type-standard and
+// objr-struct-parent are "error" and gate; the catalog rules, the balance,
+// uniqueness and nesting rules and PDF/UA-2 struct-namespace are "warning"
+// (they do not gate). The syntax profile's object-unreadable,
 // object-syntax and object-header rules are "error"; object-null and
 // xref-entry are "warning".
 //
@@ -279,6 +283,73 @@ var ruleRegistry = []rule{
 		checks:         "every OBJR in the structure tree names an object whose /StructParent is a ParentTree key whose value is the element holding the OBJR; an OBJR with no usable /Obj is reported; annotations and XObjects that no OBJR names are not checked",
 		checkStructure: checkOBJRStructParent,
 	},
+	// --- PDF/UA-2 structural subset (same severities as PDF/UA-1, struct-namespace warning)
+	{
+		id: "marked", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef: "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.8.1",
+		checks:  "catalog /MarkInfo /Marked is true",
+		check:   checkMarked,
+	},
+	{
+		id: "struct-tree-root", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef: "ISO 14289-2:2024, 8.2.1; ISO 32000-2:2020, 14.7.2",
+		checks:  "catalog has a /StructTreeRoot that is not null or a reference to a missing object (presence only, contents not read)",
+		check:   checkStructTreeRoot,
+	},
+	{
+		id: "lang", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef: "ISO 14289-2:2024, 8.4.4",
+		checks:  "catalog /Lang is a non-empty string",
+		check:   checkLang,
+	},
+	{
+		id: "marked-content-balance", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef:        "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.6.1",
+		checks:         "every page's content stream (its /Contents, an array read as one stream) closes every BMC/BDC it opens and has no EMC without an open sequence; a content stream that cannot be decoded or a page whose /Contents cannot be read is reported here; form XObjects, annotation appearances and Type3 glyphs not scanned",
+		checkStructure: checkMarkedContentBalance,
+	},
+	{
+		id: "mcid-unique", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef:        "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.5.2",
+		checks:         "no MCID marks more than one BDC in a page's content stream (its /Contents read as one stream); unreadable content is reported under marked-content-balance; form XObjects not scanned",
+		checkStructure: checkMCIDUnique,
+	},
+	{
+		id: "mcid-in-parent-tree", profile: ProfilePDFUA2Structural, severity: "error",
+		specRef:        "ISO 14289-2:2024, 8.2.2; ISO 32000-2:2020, 14.7.5.4",
+		checks:         "every MCID in a page's content stream reaches a structure element through the page's /StructParents and its ParentTree array; a BDC whose MCID cannot be read, and page content or a content stream that cannot be decoded, is reported here as not checked; whether that element's /K claims the MCID is not checked; form XObjects not scanned",
+		checkStructure: checkMCIDInParentTree,
+	},
+	{
+		id: "mcid-not-nested", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef:        "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.5.1.1",
+		checks:         "no BDC carrying an MCID opens inside another open sequence that carries an MCID in a page's content stream (BMC and MCID-less BDC may wrap one); unreadable content is reported under marked-content-balance; form XObjects not scanned",
+		checkStructure: checkMCIDNotNested,
+	},
+	{
+		id: "struct-elem-type", profile: ProfilePDFUA2Structural, severity: "error",
+		specRef:        "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.2",
+		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element that cannot be read is reported as not checked); role mapping is checked by struct-type-standard",
+		checkStructure: checkStructElemType,
+	},
+	{
+		id: "struct-type-standard", profile: ProfilePDFUA2Structural, severity: "error",
+		specRef:        "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.3, 14.7.4.2, 14.8.4, 14.8.6",
+		checks:         "every structure element the walk reaches has an /S that is a standard structure type of its namespace (PDF 1.7, PDF 2.0 or MathML; PDF 1.7 when /NS is absent or does not lead to a dictionary) or that /RoleMapNS, and /RoleMap for a PDF 1.7 type, take to one; a mapping that returns to a type already met, a /RoleMapNS mapping to another type of a namespace already met and a mapping of more than 1000 steps are reported; /RoleMap may map one PDF 1.7 type to another; an element whose namespace cannot be read is reported as not checked; a common type without /NS is accepted; mappings no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
+		checkStructure: checkNamespacedStructType,
+	},
+	{
+		id: "struct-namespace", profile: ProfilePDFUA2Structural, severity: "warning",
+		specRef:        "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2",
+		checks:         "every structure element's /NS, when present, is a reference to a namespace dictionary that has an /NS string and is listed in the structure tree root's /Namespaces (by object or by the same URI), and every /RoleMapNS array an element's role mapping reaches names its target namespace by a reference to a dictionary (in a direct namespace dictionary only the first such fault is reported, on the element); an element whose namespaces cannot be read is reported as not checked; namespaces no element names are not checked",
+		checkStructure: checkStructNamespace,
+	},
+	{
+		id: "objr-struct-parent", profile: ProfilePDFUA2Structural, severity: "error",
+		specRef:        "ISO 14289-2:2024, 6.2, 8.9.2.1; ISO 32000-2:2020, 14.7.5.3, 14.7.5.4",
+		checks:         "every OBJR in the structure tree names an object whose /StructParent is a ParentTree key whose value is the element holding the OBJR; an OBJR with no usable /Obj is reported; annotations and XObjects that no OBJR names are not checked",
+		checkStructure: checkOBJRStructParent,
+	},
 	// --- pdfcpu's own validator on a separate parse (validator error, notices warning)
 	{
 		id: "pdfcpu-validator", profile: ProfilePdfcpu, severity: "error",
@@ -342,6 +413,17 @@ var profileInfos = map[string]profileInfo{
 			"page content. Content outside marked content, form XObject and annotation content, annotations no " +
 			"OBJR names, alternate text, fonts and the rest of the structure tree are not examined. This is not " +
 			"a PDF/UA-1 conformance check.",
+	},
+	ProfilePDFUA2Structural: {
+		standard: "PDF/UA-2",
+		scope: "A structural subset of PDF/UA-2 limited to the rules listed: catalog entries, the /S of each " +
+			"structure element and its role mapping to a standard type in the PDF 1.7, PDF 2.0 or MathML " +
+			"namespace, the namespaces elements name, the /StructParent link of each object an OBJR names, and " +
+			"marked-content balance, MCID uniqueness, MCID nesting and ParentTree reachability in page content. " +
+			"The PDF 2.0 Document element required as the root's only child, which types may contain which, the " +
+			"types PDF/UA-2 restricts (H, Note), content outside marked content, form XObject and annotation " +
+			"content, annotations no OBJR names, alternate text, fonts, metadata and the rest of the structure " +
+			"tree are not examined. This is not a PDF/UA-2 conformance check.",
 	},
 	ProfilePdfcpu: {
 		standard: "pdfcpu validator (relaxed mode)",
@@ -431,7 +513,13 @@ func (ins *Inspector) validate(tabID, profile string, newWalker func(*pdfcpu_mod
 	var rep *StructureReport
 	var repErr error
 	if profileReadsStructure(profile) {
-		rep, repErr = buildValidateStructure(doc, newWalker)
+		rep, repErr = buildValidateStructure(doc, func(ctx *pdfcpu_model.Context) *structureWalker {
+			w := newWalker(ctx)
+			if profile == ProfilePDFUA2Structural {
+				w.ns = newNamespaceWalk()
+			}
+			return w
+		})
 		if errors.Is(repErr, context.Canceled) {
 			return nil, repErr
 		}
@@ -871,10 +959,10 @@ func checkDocumentID(doc *DocumentState) ([]ruleHit, error) {
 	return []ruleHit{{message: "document /ID is missing from the trailer"}}, nil
 }
 
-// --- PDF/UA-1 structural rule checks -----------------------------------------
+// --- PDF/UA structural rule checks -------------------------------------------
 
 // checkMarked flags a document whose catalog lacks /MarkInfo << /Marked true >>
-// (PDF/UA-1 requires tagged content). Document-level. An unreadable catalog
+// (ISO 14289-1 7.1; ISO 32000-2 14.8.1). Document-level. An unreadable catalog
 // leaves the rule not evaluated.
 func checkMarked(doc *DocumentState) ([]ruleHit, error) {
 	cat, err := readCatalog(doc)
@@ -891,7 +979,7 @@ func checkMarked(doc *DocumentState) ([]ruleHit, error) {
 }
 
 // checkStructTreeRoot flags a document whose catalog lacks a /StructTreeRoot
-// (PDF/UA-1 requires a structure tree). A /StructTreeRoot that is null or a
+// (ISO 14289-1 7.1; ISO 14289-2 8.2.1). A /StructTreeRoot that is null or a
 // reference to a missing object is absent (ISO 32000-1 7.3.10).
 // Document-level. An unreadable catalog leaves the rule not evaluated.
 func checkStructTreeRoot(doc *DocumentState) ([]ruleHit, error) {
@@ -906,8 +994,8 @@ func checkStructTreeRoot(doc *DocumentState) ([]ruleHit, error) {
 }
 
 // checkLang flags a document whose catalog lacks a natural-language /Lang entry
-// (PDF/UA-1 7.2). Document-level - the canonical "Document" group member. An
-// unreadable catalog leaves the rule not evaluated.
+// (ISO 14289-1 7.2; ISO 14289-2 8.4.4). Document-level - the canonical
+// "Document" group member. An unreadable catalog leaves the rule not evaluated.
 func checkLang(doc *DocumentState) ([]ruleHit, error) {
 	cat, err := readCatalog(doc)
 	if err != nil {

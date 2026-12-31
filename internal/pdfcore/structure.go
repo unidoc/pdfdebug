@@ -67,7 +67,7 @@ type structureWalker struct {
 	pageNums map[int]int
 	roleMap  map[string]string
 	// roleWalks holds the mapRole result per raw /S, so elements with the
-	// same /S walk /RoleMap once and share one roleNames.
+	// same /S walk /RoleMap once and share one roleNames. Unused when ns is set.
 	roleWalks map[string]roleWalk
 	// visited holds the object numbers of every element and indirect /K
 	// array already walked.
@@ -86,6 +86,9 @@ type structureWalker struct {
 	streamMemo map[string]decodedStream
 	// decodes counts content stream decodes.
 	decodes int
+	// ns holds the namespace state; nil when the walk does not read /NS,
+	// /Namespaces and /RoleMapNS.
+	ns *namespaceWalk
 }
 
 // roleWalk is one mapRole result.
@@ -324,8 +327,8 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 	})
 }
 
-// readRoot reads /RoleMap, /ParentTreeNextKey and /ParentTree, then walks
-// the root's /K.
+// readRoot reads /RoleMap, /ParentTreeNextKey, /ParentTree and, when the walk
+// reads namespaces, /Namespaces, then walks the root's /K.
 func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 	r := w.report
 	if o, found := root.Find("RoleMap"); found {
@@ -344,6 +347,9 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 						r.roleMapNotName = map[string]string{}
 					}
 					r.roleMapNotName[nameText(k)] = objKind(v)
+					if w.ns != nil {
+						w.ns.roleMapNotName[k] = objKind(v)
+					}
 				} else {
 					w.roleMap[k] = to
 				}
@@ -372,6 +378,9 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 		w.parentTree = entries
 		r.Problems = append(r.Problems, problems...)
 		r.parentTreeIncomplete = incomplete
+	}
+	if w.ns != nil {
+		guardNamespaces(func() { w.readNamespaces(root) }, func(msg string) { r.namespacesErr = msg })
 	}
 	r.Elements = w.walkK(root["K"], "", 0, 0)
 }
@@ -657,7 +666,8 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	if typ := nameOf(w.deref(d["Type"])); typ != "" && typ != "StructElem" {
 		errs = append(errs, fmt.Sprintf("/Type /%s is not StructElem", nameText(typ)))
 	}
-	if rawS != "" {
+	// The namespace walk judges the type instead when it runs.
+	if rawS != "" && w.ns == nil {
 		rw, ok := w.roleWalks[rawS]
 		if !ok {
 			var path []string
@@ -669,6 +679,9 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 		e.roleNames = rw.path
 		e.roleErr = rw.msg
 		errs = appendErr(errs, rw.msg)
+	}
+	if w.ns != nil {
+		guardNamespaces(func() { w.readElementNamespace(d, e, rawS) }, func(msg string) { e.nsReadErr = msg })
 	}
 
 	if pg, found := d.Find("Pg"); found {

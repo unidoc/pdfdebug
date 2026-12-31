@@ -7,11 +7,11 @@ Back to the [CLI usage guide](../cli-usage.md).
 
 ### `validate`
 
-`pdfdebug validate [--profile pdfa-1b|pdfua-1-structural|pdfcpu|syntax] [--json] [--pretty] [--password[=VALUE]] <file>`
+`pdfdebug validate [--profile pdfa-1b|pdfua-1-structural|pdfua-2-structural|pdfcpu|syntax] [--json] [--pretty] [--password[=VALUE]] <file>`
 
 `validate` runs structural checks only, not full conformance; for an
 authoritative verdict use veraPDF. Its structural profiles are `pdfa-1b`
-(default) and `pdfua-1-structural`, and each is a named subset of its standard;
+(default), `pdfua-1-structural` and `pdfua-2-structural`, and each is a named subset of its standard;
 `pdfcpu` and `syntax`, described below, run pdfcpu's validator and pdfcpu's
 strict object parser instead. Every run
 prints the profile's scope sentence and a `Rules checked (N)` block listing
@@ -36,6 +36,41 @@ PDF/UA-1 conformance check. The rule list changes as rules are added;
 array of `validate --json` names the rules a run checked. Exit codes are under
 [Exit codes](scripting.md#exit-codes).
 
+`pdfua-2-structural` is for a PDF 2.0 file tagged for PDF/UA-2; on such a file
+`pdfua-1-structural` reports every type that only PDF 2.0 has, unless `/RoleMap`
+takes it to a PDF 1.7 type. pdfdebug does not pick the profile from the file. It
+runs the rules above with the same severities, except that a structure type is judged in the namespace its
+element's `/NS` names: PDF 1.7 when there is no `/NS`, PDF 2.0 (which adds
+`Title`, `Aside`, `Em` and `H7` and up, among others, and drops `Quote` and
+`Note`), or MathML, where any type is accepted. A type of another namespace has
+to reach one of those through the namespace's `/RoleMapNS`; `/RoleMap` is read
+only for PDF 1.7 types. Reported as errors: a type that reaches no standard
+type, a standard type mapped to one that is not, a mapping that returns to a
+type it already passed, a `/RoleMapNS` mapping to another type of a namespace it
+already passed, and a mapping of more than 1000 steps. Otherwise a standard type
+mapped to another standard type is accepted, unlike under `pdfua-1-structural`:
+one of another namespace through `/RoleMapNS`, or one PDF 1.7 type to another
+through `/RoleMap`. A common type such as `P` without `/NS` is accepted too.
+
+One rule is new, `struct-namespace`, a warning: an `/NS` that is not a reference
+to a namespace dictionary, a namespace dictionary with no `/NS` string or not
+listed in the structure tree root's `/Namespaces`, and a `/RoleMapNS` entry in
+use whose target namespace is not a reference to a dictionary. When that entry is
+in a direct namespace dictionary the finding is on the element, for the first
+such entry only. An element whose namespaces cannot be read is reported there as
+not checked. The profile does not
+check that the root's only child is a PDF 2.0 `Document`, which types may
+contain which, the types PDF/UA-2 restricts (`H`, `Note`), metadata, or anything
+listed above as not read, so it is not a PDF/UA-2 conformance check. It differs
+from veraPDF in a few places. An annotation with no `/StructParent`, or whose
+key has no ParentTree entry, is an error here and passes there. A `/RoleMap`
+cycle on the name of a type whose namespace does not use `/RoleMap` fails there
+and is not reported here. A mapping of more than 1000 steps is an error here and
+is followed to its end there. A direct namespace dictionary is used and reported
+here, while veraPDF stops with an exception and gives no result. A cycle made
+only of standard types in a namespace dictionary with no `/NS` string is an error
+here and passes there.
+
 An encrypted file opens with the empty password when that works, or with
 `--password` (see [Passwords](scripting.md#passwords)). Under `pdfa-1b` a file
 that needs a password and gets none, or that uses an unsupported security
@@ -44,8 +79,8 @@ unsupported security handler used to exit 2 as a malformed PDF. A file opened
 with `--password` runs every `pdfa-1b` rule and fails `no-encryption` as well.
 A wrong password exits 2 under every profile with
 `{"error":"encrypted PDF: wrong password"}`, since the run did not happen.
-Under `pdfua-1-structural`, `pdfcpu` and `syntax`, password required and
-unsupported security handler exit 2 with their error objects.
+Under every other profile, password required and unsupported security handler
+exit 2 with their error objects.
 
 `--profile pdfcpu` runs pdfcpu's own validator, in relaxed mode, on a
 separate parse of the file: the same parse code the open uses, into its own
@@ -67,8 +102,7 @@ rejects the file, and also when pdfcpu panicked or its separate parse failed
 after the open succeeded, which leaves both rules not evaluated with one info
 problem each; it exits 0 with notices only. A file that does not open
 (encrypted without the right `--password`, or unparseable) exits 2, as under
-`pdfua-1-structural`, and so
-does a file that changed on disk or was locked by another app between the
+the PDF/UA profiles, and so does a file that changed on disk or was locked by another app between the
 open and the check. The desktop app runs the same check in
 the background after a file opens and shows a banner when pdfcpu rejected the
 file or recorded notices; its Details button opens the Validate tab on this

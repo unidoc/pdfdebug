@@ -445,6 +445,41 @@ func (a *app) resizeWindow(width, height int) {
 	})
 }
 
+// narrowDetailPanel resizes the window until the detail panel is about 500px
+// wide. The tree pane keeps its share of the window, so scaling the window by
+// the panel's width does that whatever pane width is stored.
+func (a *app) narrowDetailPanel() {
+	a.t.Helper()
+	panelWidth := func() (w float64) {
+		a.t.Helper()
+		a.mustJS(`return document.querySelector('[data-testid="right-panel"]').getBoundingClientRect().width;`, &w)
+		return w
+	}
+	width, height := a.windowSize()
+	a.resizeWindow(max(800, int(math.Ceil(float64(width)*500/panelWidth()))), height)
+	if w := panelWidth(); w < 450 || w > 640 {
+		a.t.Fatalf("detail panel is %.0fpx wide, want 450 to 640 for this check; drag the tree pane back to about 300px", w)
+	}
+}
+
+// runValidateProfile opens the Validate tab and runs profile. A click on the
+// select opens WebKit's native popup, so the value is set through the native
+// setter and a bubbling change event reaches React.
+func (a *app) runValidateProfile(profile string) {
+	a.t.Helper()
+	a.click(`[data-testid="detail-tab-validate"]`)
+	a.waitFor("the Validate pane", func() bool { return a.visible(`[data-testid="detail-pane-validate"]`) })
+	var got string
+	a.mustJS(`const s = document.querySelector('[data-testid="validate-profile"]');
+		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '`+profile+`');
+		s.dispatchEvent(new Event('change', { bubbles: true }));
+		return s.value;`, &got)
+	if got != profile {
+		a.t.Fatalf("Validate profile = %q, want %s", got, profile)
+	}
+	a.click(`[data-testid="validate-run"]`)
+}
+
 // openInRunningInstance launches pdfdebug-mcp a second time with the same
 // environment and absolute file paths, so the files reach the running window
 // through the single-instance handoff. The handoff exits 0, so any other exit

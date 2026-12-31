@@ -153,10 +153,10 @@ func TestValidateUA_OBJRRuleNotEvaluatedOnPartlyReadParentTreeExitsOne(t *testin
 }
 
 func TestVeraPDFGoldens_CleanVariantsAddNoSignal(t *testing.T) {
-	base := signals(readGolden(t, "ua-structural-clean.pdf"))
+	base := signals(readGolden(t, "ua1", "ua-structural-clean.pdf"))
 	for _, file := range cleanVariantFixtures {
 		t.Run(file, func(t *testing.T) {
-			g := readGolden(t, file)
+			g := readGolden(t, "ua1", file)
 			if !g.Compliant {
 				t.Errorf("%s golden is not compliant", file)
 			}
@@ -177,9 +177,9 @@ func TestVeraPDFGoldens_CleanVariantsAddNoSignal(t *testing.T) {
 
 func TestVeraPDFGoldens_RemappedStandardTypeMapsToTypeRule(t *testing.T) {
 	const file = "ua-structural-standard-remapped.pdf"
-	base := signals(readGolden(t, "ua-structural-clean.pdf"))
+	base := signals(readGolden(t, "ua1", "ua-structural-clean.pdf"))
 	var added []string
-	for _, s := range signals(readGolden(t, file)) {
+	for _, s := range signals(readGolden(t, "ua1", file)) {
 		if !slices.Contains(base, s) {
 			added = append(added, s)
 		}
