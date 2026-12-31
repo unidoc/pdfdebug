@@ -1017,7 +1017,7 @@ func whenReadable(check func(*DocumentState) ([]ruleHit, error), path ...string)
 			return nil, err
 		}
 		for i, key := range path {
-			v, err := doc.PDFContext.Dereference(d[key])
+			v, err := doc.resolve(d[key])
 			if err != nil {
 				return nil, fmt.Errorf("catalog /%s could not be read: %s", strings.Join(path[:i+1], " /"), asciiText(err.Error()))
 			}

@@ -847,10 +847,11 @@ type StructureReport struct {
 	Counts            StructureCounts    `json:"counts"`
 
 	// Each holds the problem that left part of the document unread, or "".
-	pagesIncomplete      string // pages the page-tree walk did not list
-	rootNotDict          string // /StructTreeRoot is not a dictionary
-	rootReadFailed       string // the root's read failed part way
-	parentTreeIncomplete string // ParentTree entries that were not read
+	pagesIncomplete      string            // pages the page-tree walk did not list
+	unreadPages          []*PageIndexEntry // page-tree nodes that exist but cannot be read
+	rootNotDict          string            // /StructTreeRoot is not a dictionary
+	rootReadFailed       string            // the root's read failed part way
+	parentTreeIncomplete string            // ParentTree entries that were not read
 
 	// roleMapNotName maps each printed /RoleMap key whose value is not a name
 	// to that value's kind ("a string", "an integer", ...).

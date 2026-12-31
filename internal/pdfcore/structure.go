@@ -94,7 +94,8 @@ type structureWalker struct {
 	decodes int
 	// failed holds what reading an object failed with, an unreadable or a
 	// panic value, by object number, so an unreadable object named in many
-	// places is parsed once.
+	// places is parsed once. The walk starts with the document's own
+	// unreadable objects.
 	failed map[int]any
 	// ns holds the namespace state; nil when the walk does not read /NS,
 	// /Namespaces and /RoleMapNS.
@@ -189,6 +190,9 @@ func newStructureWalker(ctx *pdfcpu_model.Context) *structureWalker {
 // Phase 2 takes pdfMu per page to decode and scan its content streams, and
 // checks for a close of d before every page.
 func (d *DocumentState) buildStructure(w *structureWalker) (*StructureReport, error) {
+	for n, err := range d.unreadable {
+		w.failed[n] = unreadable{err}
+	}
 	if w.beforeLock != nil {
 		w.beforeLock(0)
 	}
@@ -225,6 +229,10 @@ func (d *DocumentState) structurePhase1(w *structureWalker) ([]*pageLeaf, error)
 		leaves = pt.leaves
 		w.readTree(leaves)
 		w.countStreamUses(leaves)
+		for _, row := range pt.unread {
+			w.problem("page tree", row.Err+"; its pages not listed")
+		}
+		w.report.unreadPages = pt.unread
 		switch {
 		case ptErr != nil:
 			msg := fmt.Sprintf("page-tree walk stopped after %d pages: %v; later pages not listed", len(leaves), ptErr)

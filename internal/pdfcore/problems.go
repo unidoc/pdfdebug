@@ -38,7 +38,7 @@ func (ins *Inspector) DocumentProblems(tabID string) ([]DocumentProblem, error) 
 	t, walkErr := doc.pageTree()
 	// The leaf count is compared only after a complete walk: a walk that
 	// stopped or skipped a subtree undercounts the pages.
-	if doc.openWarning == "" && walkErr == nil && t.skipped == "" {
+	if doc.openWarning == "" && walkErr == nil && t.skipped == "" && len(t.unread) == 0 {
 		if msg := PageCountDisagreement(t.entries, doc.PageCount); msg != "" {
 			problems = append(problems, DocumentProblem{Code: "page-count-mismatch", Severity: "warning", Message: strings.ToUpper(msg[:1]) + msg[1:]})
 		}
@@ -56,8 +56,12 @@ func (ins *Inspector) DocumentProblems(tabID string) ([]DocumentProblem, error) 
 	} else if nonPages > 1 {
 		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: fmt.Sprintf("%d entries in the page tree are not pages", nonPages)})
 	}
-	if t.skipped != "" {
-		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: "The page tree could not be read completely: " + t.skipped})
+	unread := t.skipped
+	if unread == "" && len(t.unread) > 0 {
+		unread = t.unread[0].Err
+	}
+	if unread != "" {
+		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: "The page tree could not be read completely: " + unread})
 	}
 	if walkErr != nil {
 		problems = append(problems, DocumentProblem{Code: "page-tree-errors", Severity: "warning", Message: "The page tree could not be read completely: " + walkErr.Error()})

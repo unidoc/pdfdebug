@@ -33,8 +33,8 @@ The three command families use different contracts.
 - 1 - it found at least one error, or a rule whose severity is error could
   not be evaluated. Every `pdfa-1b` rule is an error rule. Under
   `pdfua-1-structural` the error rules are `mcid-in-parent-tree` (an MCID
-  that does not reach the ParentTree or cannot be read, or page content that
-  cannot be read or decoded, so its MCIDs were not checked),
+  that does not reach the ParentTree or cannot be read, or a page or page
+  content that cannot be read or decoded, so its MCIDs were not checked),
   `struct-elem-type` (a structure element without a usable `/S`, or a `/K`
   entry that cannot be read),
   `struct-type-standard` (an `/S` that `/RoleMap` does not take to a standard

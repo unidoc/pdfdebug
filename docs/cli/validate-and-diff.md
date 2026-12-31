@@ -65,7 +65,11 @@ one. A structure element or other `/K` entry that cannot be read is a
 `struct-elem-type` error that says nothing below it was checked, a type whose
 `/RoleMap` or `/RoleMapNS` entry cannot be read is reported as not checked, and
 a structure tree root or catalog entry that cannot be read leaves its rules not
-evaluated.
+evaluated. A page that cannot be read is a `mcid-in-parent-tree` error and a
+`marked-content-balance` warning, and the other pages are still checked. A
+reference to an object that is not in the file, or that is written as null,
+counts as null: a `/K` entry of that kind is not reported here, as in veraPDF,
+and `dump structure` lists it.
 
 The profile does not
 check that the root's only child is a PDF 2.0 `Document`, which types may

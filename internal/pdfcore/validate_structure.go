@@ -67,6 +67,16 @@ func pagesComplete(rep *StructureReport) error {
 	return nil
 }
 
+// unreadPageHits returns one finding per page-tree node that exists but cannot
+// be read, saying that what of its pages was not checked.
+func unreadPageHits(rep *StructureReport, what string) []ruleHit {
+	var hits []ruleHit
+	for _, row := range rep.unreadPages {
+		hits = append(hits, objHit(fmt.Sprintf("%d %d R", row.ObjNum, row.Gen), row.NodeID, fmt.Sprintf("page tree: %s; %s", asciiText(row.Err), what)))
+	}
+	return hits
+}
+
 // firstUndecodedStream returns the index of the page's first content stream
 // that failed to decode, or len(sp.Streams) when every stream decoded. The
 // scan stack is unknown from that stream on.
@@ -111,12 +121,13 @@ func mcidOccurrences(sp *StructPage) ([]int, map[int][]string) {
 // sequences still open at the end of the page's /Contents, which is read as
 // one stream (ISO 32000-1 and 32000-2 14.6.1). From a stream that failed to
 // decode on, the scan stack is unknown, so later streams of that page are not
-// judged for balance and no open-at-end finding is made for it.
+// judged for balance and no open-at-end finding is made for it. Page-tree nodes
+// that cannot be read come first.
 func checkMarkedContentBalance(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := pagesComplete(rep); err != nil {
 		return nil, err
 	}
-	var hits []ruleHit
+	hits := unreadPageHits(rep, "marked content below it not checked")
 	for _, sp := range rep.Pages {
 		if sp.Err != "" {
 			hits = append(hits, objHit(sp.Ref, sp.nodeID, fmt.Sprintf("page %d content could not be read (%s); marked content not checked", sp.PageNum, asciiText(sp.Err))))
@@ -161,7 +172,7 @@ func checkMCIDUnique(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) 
 // checkMCIDInParentTree flags, per page, content MCIDs that do not reach a
 // structure element through the page's /StructParents and its ParentTree
 // array (ISO 32000-1 14.7.4.4; ISO 32000-2 14.7.5.4), and content whose MCIDs
-// could not be checked: page content that could not be read, a content stream
+// could not be checked: a page-tree node or page content that could not be read, a content stream
 // that failed to decode, and every BDC whose MCID could not be read. Per page,
 // the content that could not be read comes first, then the MCIDs in content
 // order, each at its first occurrence. A page-wide cause (no /StructParents, a ParentTree
@@ -178,7 +189,7 @@ func checkMCIDInParentTree(_ *DocumentState, rep *StructureReport) ([]ruleHit, e
 	if rep.parentTreeIncomplete != "" {
 		return nil, fmt.Errorf("the ParentTree could not be read in full, so its entries are unknown: %s", asciiText(rep.parentTreeIncomplete))
 	}
-	var hits []ruleHit
+	hits := unreadPageHits(rep, "MCIDs below it not checked against the ParentTree")
 	for _, sp := range rep.Pages {
 		if sp.Err != "" {
 			hits = append(hits, objHit(sp.Ref, sp.nodeID, fmt.Sprintf("page %d content could not be read (%s); its MCIDs were not checked against the ParentTree", sp.PageNum, asciiText(sp.Err))))

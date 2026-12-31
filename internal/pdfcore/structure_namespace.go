@@ -141,6 +141,63 @@ type namespaceWalk struct {
 	// roleMapNotName maps each raw /RoleMap key whose value is not a name to
 	// that value's kind.
 	roleMapNotName map[string]string
+	// nodes holds the types the walks met with their mappings, and typeKeys the
+	// key each shares with the same name in another dictionary of its namespace.
+	nodes    map[structType]*typeNode
+	typeKeys map[typeKeyID]*typeKey
+	// walks counts the namespacedType walks.
+	walks int
+}
+
+// typeNode is a structure type with its mapping, so following it again costs
+// no lookup.
+type typeNode struct {
+	structType
+	std bool
+	key *typeKey
+	// step is the type's mapping and next the node it leads to; both are set
+	// once read is.
+	read bool
+	step roleStep
+	next *typeNode
+}
+
+// typeKeyID is a type name in a namespace id.
+type typeKeyID struct {
+	name string
+	ns   int
+}
+
+// typeKey tells whether a walk already met a type: walk is the number of the
+// last one that did.
+type typeKey struct{ walk int }
+
+// typeNodeOf returns the node of t.
+func (w *structureWalker) typeNodeOf(t structType) *typeNode {
+	if n, ok := w.ns.nodes[t]; ok {
+		return n
+	}
+	id := typeKeyID{t.name, t.ns.id}
+	key := w.ns.typeKeys[id]
+	if key == nil {
+		key = &typeKey{}
+		w.ns.typeKeys[id] = key
+	}
+	n := &typeNode{structType: t, std: t.standard(), key: key}
+	w.ns.nodes[t] = n
+	return n
+}
+
+// follow reads the mapping of n on its first use. It panics as roleStepOf does.
+func (w *structureWalker) follow(n *typeNode) {
+	if n.read {
+		return
+	}
+	n.step = w.roleStepOf(n.structType)
+	if n.step.mapped {
+		n.next = w.typeNodeOf(n.step.to)
+	}
+	n.read = true
 }
 
 // namespaceString is a decoded /NS string; ok is false when the value is not a
@@ -159,6 +216,8 @@ func newNamespaceWalk() *namespaceWalk {
 		types:   map[structType]*typeResult{},
 
 		roleMapNotName: map[string]string{},
+		nodes:          map[structType]*typeNode{},
+		typeKeys:       map[typeKeyID]*typeKey{},
 	}
 	nw.def = &structNamespace{id: nw.uriID(pdf17NamespaceURI), uri: pdf17NamespaceURI, hasURI: true, isDefault: true}
 	return nw
@@ -425,18 +484,17 @@ func (w *structureWalker) roleStepOf(t structType) roleStep {
 // a standard type, /RoleMap is not followed further. Unusable target namespaces
 // met on the way are recorded, those of direct dictionaries in r.
 func (w *structureWalker) namespacedType(start structType, r *typeResult) string {
-	type nameInNS struct {
-		name string
-		ns   int
-	}
 	at := "/S " + start.text()
-	seen := map[nameInNS]bool{{start.name, start.ns.id}: true}
+	w.ns.walks++
+	walk := w.ns.walks
+	cur := w.typeNodeOf(start)
+	cur.key.walk = walk
 	firstIn := map[int]structType{start.ns.id: start}
-	cur := start
 	var sameNS, bad string
 	fromNS, standard := false, false
 	for steps := 0; cur.name != ""; steps++ {
-		st := w.roleStepOf(cur)
+		w.follow(cur)
+		st := &cur.step
 		if !st.mapped {
 			bad = st.bad
 			break
@@ -453,29 +511,30 @@ func (w *structureWalker) namespacedType(start structType, r *typeResult) string
 			return fmt.Sprintf("%s: role mapping has more than %d steps; not followed further", at, maxRoleSteps)
 		}
 		if st.badTarget != "" {
-			w.badTargetProblem(cur, st.badTarget, r)
+			w.badTargetProblem(cur.structType, st.badTarget, r)
 		}
-		cur = st.to
-		standard = standard || cur.standard()
+		cur = cur.next
+		standard = standard || cur.std
 		if st.viaRoleMap && fromNS && standard {
 			break
 		}
-		key := nameInNS{cur.name, cur.ns.id}
-		if seen[key] {
+		if cur.key.walk == walk {
 			return fmt.Sprintf("%s: role mapping returns to %s", at, cur.text())
 		}
-		seen[key] = true
+		cur.key.walk = walk
 		if st.viaRoleMap {
 			continue
 		}
 		fromNS = true
+		// Only the first mapping within a namespace is named, and with no URI
+		// there is nothing to compare.
+		if sameNS != "" || !cur.ns.hasURI {
+			continue
+		}
 		first, met := firstIn[cur.ns.id]
 		switch {
-		case !cur.ns.hasURI:
-			// With no URI there is nothing to compare.
 		case !met:
-			firstIn[cur.ns.id] = cur
-		case sameNS != "":
+			firstIn[cur.ns.id] = cur.structType
 		case first == start:
 			sameNS = fmt.Sprintf(" is role mapped to %s in the same namespace", typeText(cur.name))
 		default:
@@ -486,7 +545,7 @@ func (w *structureWalker) namespacedType(start structType, r *typeResult) string
 	if sameNS != "" {
 		return at + sameNS
 	}
-	if standard || cur == start && start.standard() {
+	if standard || cur.structType == start && start.standard() {
 		return ""
 	}
 	if bad != "" {
@@ -495,7 +554,7 @@ func (w *structureWalker) namespacedType(start structType, r *typeResult) string
 	switch {
 	case start.standard():
 		return fmt.Sprintf("%s is a standard structure type that role mapping takes to %s, which is not one%s", at, cur.text(), bad)
-	case cur != start:
+	case cur.structType != start:
 		return fmt.Sprintf("%s is role mapped to %s, which is not a standard structure type%s", at, cur.text(), bad)
 	case bad != "":
 		return at + " is not a standard structure type" + bad

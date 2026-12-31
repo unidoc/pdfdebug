@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -266,5 +268,102 @@ func TestGetStructure_UnreadableRootIsNamed(t *testing.T) {
 	}
 	if got, want := rep.Pages[0].ParentTreeErr, "/StructParents 0 was not looked up: the structure tree root could not be read"; got != want {
 		t.Errorf("page error %q, want %q", got, want)
+	}
+}
+
+// An ordinary object pdfcpu cannot parse is held as null with no error. It is
+// told from a missing object and from one written as null.
+func TestValidateUA_UnparsableOrdinaryObjects(t *testing.T) {
+	const damaged = "<< /T (abc >>"
+	objs := func(num int, body string) []byte {
+		content := "/P << /MCID 0 >> BDC EMC"
+		all := []rawObj{
+			{1, "<< /Type /Catalog /Pages 2 0 R /MarkInfo 17 0 R /Lang 18 0 R /StructTreeRoot 5 0 R >>"},
+			{2, "<< /Type /Pages /Kids [3 0 R 16 0 R] /Count 2 >>"},
+			{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /StructParents 0 /Contents 8 0 R >>"},
+			{5, "<< /Type /StructTreeRoot /RoleMap 7 0 R /ParentTree 9 0 R /K [10 0 R 11 0 R 12 0 R 90 0 R] >>"},
+			{7, "<< /Custom /P >>"},
+			{8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)},
+			{9, "<< /Nums [0 13 0 R] >>"},
+			{10, "<< /Type /StructElem /S /Custom /P 5 0 R >>"},
+			{11, "<< /Type /StructElem /S 14 0 R /P 5 0 R /K 15 0 R >>"},
+			{12, "null"},
+			{13, "[10 0 R]"},
+			{14, "/P"},
+			{15, "[0]"},
+			{16, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>"},
+			{17, "<< /Marked true >>"},
+			{18, "(en)"},
+		}
+		for i := range all {
+			if all[i].num == num {
+				all[i].body = body
+			}
+		}
+		return rawPDF(all...)
+	}
+	for _, profile := range []string{ProfilePDFUA1Structural, ProfilePDFUA2Structural} {
+		t.Run(profile, func(t *testing.T) {
+			if res := uaRunFile(t, profile, objs(0, "")); len(res.Problems) != 0 {
+				t.Fatalf("missing and null kids: problems %+v, want none", res.Problems)
+			}
+			for num, rule := range map[int]string{
+				2: "mcid-in-parent-tree", 3: "mcid-in-parent-tree", 5: "struct-tree-root", 7: "struct-type-standard",
+				8: "mcid-in-parent-tree", 9: "mcid-in-parent-tree", 10: "struct-elem-type", 14: "struct-elem-type",
+				15: "struct-elem-type", 17: "marked", 18: "lang",
+			} {
+				found := false
+				for _, p := range uaRunFile(t, profile, objs(num, damaged)).Problems {
+					found = found || p.RuleID == rule && strings.Contains(p.Message, "could not be")
+				}
+				if !found {
+					t.Errorf("object %d damaged: no %s problem saying it could not be read", num, rule)
+				}
+			}
+		})
+	}
+}
+
+// uaRunFile validates pdf after opening it from disk.
+func uaRunFile(t *testing.T, profile string, pdf []byte) *ValidationResult {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "f.pdf")
+	if err := os.WriteFile(path, pdf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ins := NewInspector()
+	t.Cleanup(func() { _ = ins.Close("f") })
+	if _, err := ins.Open("f", path); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ins.Validate("f", profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestValidateUA_UnreadablePageLeavesTheOthersChecked(t *testing.T) {
+	content := "/P << /MCID 0 >> BDC EMC /P << /MCID 0 >> BDC EMC"
+	pdf := rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en) /StructTreeRoot 5 0 R >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 8 0 R >>"},
+		rawObj{4, "<< /T (abc >>"},
+		rawObj{5, "<< /Type /StructTreeRoot >>"},
+		rawObj{8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)},
+	)
+	for _, profile := range []string{ProfilePDFUA1Structural, ProfilePDFUA2Structural} {
+		res := uaRunFile(t, profile, pdf)
+		if ps := uaFindings(res, "mcid-unique"); len(ps) != 1 || ps[0].ObjRef != "3 0 R" {
+			t.Errorf("%s: mcid-unique %+v, want the duplicate on page 1", profile, ps)
+		}
+		ps := uaFindings(res, "mcid-in-parent-tree")
+		if len(ps) != 2 || ps[0].ObjRef != "4 0 R" || !strings.Contains(ps[0].Message, "could not be read") || ps[1].ObjRef != "3 0 R" {
+			t.Errorf("%s: mcid-in-parent-tree %+v, want the unreadable page and page 1", profile, ps)
+		}
+		if ps := uaFindings(res, "marked-content-balance"); len(ps) != 1 || ps[0].ObjRef != "4 0 R" {
+			t.Errorf("%s: marked-content-balance %+v, want the unreadable page", profile, ps)
+		}
 	}
 }

@@ -86,6 +86,10 @@ type DocumentState struct {
 	// against it and refuse bytes from a file that changed.
 	fingerprint FileFingerprint
 
+	// unreadable says, by object number, why pdfcpu could not parse an object
+	// it holds as null. Read-only after Open.
+	unreadable map[int]error
+
 	// openWarning is the structural warning Open reported in
 	// DocumentInfo.Error, "" when none. Read-only after Open.
 	openWarning string
@@ -498,7 +502,7 @@ func tryCredentials(ctx context.Context, r io.ReadSeeker, attempts []credentials
 
 // reparse parses data, a corrected in-memory copy of the file, trying the
 // attempts in turn as tryCredentials does. The returned context's reader is
-// emptied, since it is not read after the parse, so the copy can be freed.
+// emptied, since the parse is over, so the copy can be freed.
 func reparse(ctx context.Context, data []byte, attempts []credentials) (*pdfcpu_model.Context, []int, int, error) {
 	pctx, checksumFailed, i, err := tryCredentials(ctx, bytes.NewReader(data), attempts)
 	if err == nil {
@@ -573,6 +577,50 @@ func parseFile(ctx context.Context, r io.ReadSeeker, readAll func() ([]byte, err
 	return pctx, repairs, attempts[i], nil
 }
 
+// unreadableObjects parses every in-use object that pdfcpu holds as null
+// again, with its strict parser, and returns why those that fail do. pdfcpu
+// keeps an object it cannot parse as null, like one written as null, with no
+// error. Members of object streams are left out: resolving them returns the
+// error. The objects are read from rs, the open file.
+func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]error {
+	xrt := pctx.XRefTable
+	prevRS, mode := pctx.Read.RS, xrt.ValidationMode
+	pctx.Read.RS, xrt.ValidationMode = rs, pdfcpu_model.ValidationStrict
+	defer func() { pctx.Read.RS, xrt.ValidationMode = prevRS, mode }()
+	failed := map[int]error{}
+	for objNr, entry := range xrt.Table {
+		if objNr == 0 || entry == nil || entry.Free || entry.Object != nil || entry.ObjectStream != nil || entry.Offset == nil || *entry.Offset <= 0 {
+			continue
+		}
+		parseAt := func(offset int64) (err error) {
+			if p := recoverAll(func() {
+				_, err = pdfcpu.ParseObject(context.Background(), pctx, offset, objNr, derefInt(entry.Generation))
+			}); p != nil {
+				return p
+			}
+			return err
+		}
+		err := parseAt(*entry.Offset)
+		if rep := pctx.Read.RepairOffset; err != nil && rep > 0 {
+			err = parseAt(*entry.Offset + rep)
+		}
+		if err != nil {
+			failed[objNr] = err
+		}
+	}
+	return failed
+}
+
+// resolve resolves o in PDFContext, with an error when o names an object that
+// cannot be read. Callers hold pdfMu.
+func (d *DocumentState) resolve(o pdfcpu_types.Object) (pdfcpu_types.Object, error) {
+	v, err := d.PDFContext.Dereference(o)
+	if ref, ok := o.(pdfcpu_types.IndirectRef); ok && v == nil && err == nil {
+		err = d.unreadable[ref.ObjectNumber.Value()]
+	}
+	return v, err
+}
+
 // checksumRepair returns the repaired parse notice for a checksum correction,
 // naming objNr when it is above 0.
 func checksumRepair(objNr int, message string) pdfcpu_model.ValidationNotice {
@@ -629,12 +677,16 @@ func (ins *Inspector) open(tabID, filePath, password string, supplied bool) (*Do
 	// The file is parsed without pdfcpu's validator: the validator refuses
 	// files that parse and repairs objects in place, and the inspector shows
 	// the file as written. ReadContext reads every object into memory, object
-	// streams included, so the handle is not used after it returns.
+	// streams included, so the handle is not used once unreadableObjects is done.
 	var ctx *pdfcpu_model.Context
+	var unreadable map[int]error
 	var cred credentials
 	f, err := os.Open(filePath)
 	if err == nil {
 		ctx, _, cred, err = parseFile(context.Background(), f, func() ([]byte, error) { return os.ReadFile(filePath) }, passwordAttempts(password))
+		if err == nil {
+			unreadable = unreadableObjects(ctx, f)
+		}
 		_ = f.Close()
 	}
 	if err != nil {
@@ -700,6 +752,7 @@ func (ins *Inspector) open(tabID, filePath, password string, supplied bool) (*Do
 
 		fingerprint: fingerprint,
 		openWarning: warning,
+		unreadable:  unreadable,
 
 		streamCache: make(map[string]*ContentStreamData),
 
