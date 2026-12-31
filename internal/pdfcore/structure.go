@@ -213,9 +213,24 @@ func (w *structureWalker) problem(where, msg string) {
 	w.report.Problems = append(w.report.Problems, StructureProblem{Where: where, Message: msg})
 }
 
-// deref resolves o, returning nil for a dangling reference.
+// deref resolves o, returning nil for a dangling reference and for an object
+// that cannot be read; readError tells the two apart.
 func (w *structureWalker) deref(o pdfcpu_types.Object) pdfcpu_types.Object {
+	if w.ns != nil {
+		v, _ := w.tryDeref(o)
+		return v
+	}
 	return derefIn(w.ctx, o)
+}
+
+// readError returns why o cannot be read, or nil. It is always nil when the
+// walk does not read namespaces.
+func (w *structureWalker) readError(o pdfcpu_types.Object) error {
+	if w.ns == nil {
+		return nil
+	}
+	_, err := w.tryDeref(o)
+	return err
 }
 
 // readTree fills the report from the catalog, the structure tree root and the
@@ -301,6 +316,12 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 	if !found || rootObj == nil {
 		return
 	}
+	if err := w.readError(rootObj); err != nil {
+		r.HasStructTree = true
+		r.rootReadFailed = err.Error()
+		w.problem("StructTreeRoot", "the structure tree root could not be read: "+r.rootReadFailed)
+		return
+	}
 	// A reference to a missing object is null (ISO 32000-1 7.3.10), so the
 	// root is absent.
 	if ref, ok := rootObj.(pdfcpu_types.IndirectRef); ok && w.deref(rootObj) == nil {
@@ -332,6 +353,9 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 	r := w.report
 	if o, found := root.Find("RoleMap"); found {
+		if err := w.readError(o); err != nil {
+			w.ns.roleMapErr = err
+		}
 		if rm, ok := w.deref(o).(pdfcpu_types.Dict); ok {
 			keys := make([]string, 0, len(rm))
 			for k := range rm {
@@ -340,6 +364,9 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 			sort.Strings(keys)
 			for _, k := range keys {
 				v := w.deref(rm[k])
+				if err := w.readError(rm[k]); err != nil {
+					w.ns.roleMapErrs[k] = err
+				}
 				to := nameOf(v)
 				if _, isName := v.(pdfcpu_types.Name); !isName {
 					w.problem(where, fmt.Sprintf("/RoleMap /%s maps to %s, not a name", nameText(k), objKind(v)))
@@ -412,7 +439,12 @@ func (w *structureWalker) walkK(k pdfcpu_types.Object, owner string, page, depth
 		if item == nil {
 			continue
 		}
-		kid := w.kid(item, owner, page, depth)
+		var kid *StructKid
+		if w.ns == nil {
+			kid = w.kid(item, owner, page, depth)
+		} else {
+			guard(func() { kid = w.kid(item, owner, page, depth) }, func(msg string) { kid = w.unreadKid(item, msg) })
+		}
 		kid.index = i
 		kids = append(kids, kid)
 	}
@@ -425,6 +457,9 @@ func (w *structureWalker) kid(raw pdfcpu_types.Object, owner string, page, depth
 	var ref *pdfcpu_types.IndirectRef
 	if r, ok := raw.(pdfcpu_types.IndirectRef); ok {
 		ref = &r
+	}
+	if err := w.readError(raw); err != nil {
+		return w.unreadKid(raw, err.Error())
 	}
 	obj := w.deref(raw)
 	if obj == nil && ref != nil {
@@ -464,6 +499,16 @@ func (w *structureWalker) kid(raw pdfcpu_types.Object, owner string, page, depth
 func (w *structureWalker) errorKid(msg string) *StructKid {
 	w.report.Counts.ErrorKids++
 	return &StructKid{Kind: "error", Err: msg}
+}
+
+// unreadKid is the error kid of a /K entry that could not be read.
+func (w *structureWalker) unreadKid(raw pdfcpu_types.Object, msg string) *StructKid {
+	k := w.errorKid("could not be read: " + msg)
+	k.readErr = msg
+	if ref, ok := raw.(pdfcpu_types.IndirectRef); ok {
+		k.readRef, k.readNodeID = refString(ref), nodeIDForRef(ref)
+	}
+	return k
 }
 
 // claim records that owner's /K names mcid on page.
@@ -638,6 +683,7 @@ func (w *structureWalker) elementKid(d pdfcpu_types.Dict, ref *pdfcpu_types.Indi
 	w.report.Counts.Elements++
 	guard(func() { w.readElement(d, e, id, parentPage, depth) }, func(msg string) {
 		e.readErr = msg
+		e.kidsUnread = w.ns != nil && d["K"] != nil
 		e.Err = joinErr(e.Err, "element could not be read: "+msg)
 	})
 	return &StructKid{Kind: "element", Element: e, Page: e.Page, PageInherited: e.PageInherited}
@@ -651,7 +697,10 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	var rawS string
 	sObj, hasS := d.Find("S")
 	sv := w.deref(sObj)
+	sErr := w.readError(sObj)
 	switch s, isName := sv.(pdfcpu_types.Name); {
+	case sErr != nil:
+		e.sErr = "/S could not be read: " + sErr.Error()
 	case !hasS || sv == nil:
 		e.sErr = "no /S"
 	case !isName:

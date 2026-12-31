@@ -326,8 +326,10 @@ func rootUnreadable(rep *StructureReport) error {
 
 // checkStructElemType flags every structure element reached from
 // /StructTreeRoot /K whose /S is absent, empty or not a name (ISO 32000-1
-// and 32000-2 14.7.2), and every element whose read failed before its /S was
-// read, as not checked. A structure tree root that is not a dictionary or could not be read
+// and 32000-2 14.7.2), and, as not checked, every element whose read failed
+// before its /S was read. When the walk reads namespaces, a /K entry that could
+// not be read and an element whose /K was not walked in full are reported as
+// not checked too. A structure tree root that is not a dictionary or could not be read
 // leaves the rule not evaluated; an absent root, a dangling reference
 // included, is struct-tree-root's finding, not this rule's.
 func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
@@ -336,10 +338,21 @@ func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, err
 	}
 	var hits []ruleHit
 	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
+		if k.readErr != "" {
+			at := fmt.Sprintf("/K index %d of %s", k.index, holder)
+			if k.readRef != "" {
+				at = k.readRef + " at " + at
+			}
+			hits = append(hits, objHit(k.readRef, k.readNodeID, fmt.Sprintf("%s could not be read (%s); it and everything below it were not checked", at, asciiText(k.readErr))))
+			return
+		}
 		if k.Kind != "element" || k.Element == nil {
 			return
 		}
 		e := k.Element
+		if e.kidsUnread && (e.sErr != "" || e.S != "") {
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /K was not checked in full", elementName(k, holder), asciiText(e.readErr))))
+		}
 		switch {
 		case e.sErr != "":
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", elementName(k, holder), e.sErr)))

@@ -58,7 +58,16 @@ listed in the structure tree root's `/Namespaces`, and a `/RoleMapNS` entry in
 use whose target namespace is not a reference to a dictionary. When that entry is
 in a direct namespace dictionary the finding is on the element, for the first
 such entry only. An element whose namespaces cannot be read is reported there as
-not checked. The profile does not
+not checked.
+
+An object that exists but cannot be parsed is not taken for a missing one under
+this profile. A structure element or other `/K` entry that cannot be read is a
+`struct-elem-type` error that says nothing below it was checked, a type whose
+`/RoleMap` or `/RoleMapNS` entry cannot be read is reported as not checked, and
+a structure tree root or catalog entry that cannot be read leaves its rules not
+evaluated. `pdfua-1-structural` treats most such objects as absent.
+
+The profile does not
 check that the root's only child is a PDF 2.0 `Document`, which types may
 contain which, the types PDF/UA-2 restricts (`H`, `Note`), metadata, or anything
 listed above as not read, so it is not a PDF/UA-2 conformance check. It differs

@@ -885,6 +885,11 @@ type StructKid struct {
 	objNodeID      string      // kind "objr": tree node ID of /Obj; "" when /Obj is not a reference
 	link           string      // kind "objr": why /Obj's /StructParent does not lead back to owner; "" when it does or objErr is set
 	linkMissingKey bool        // kind "objr": /StructParent is not a key of the ParentTree as read
+
+	// Set only when the walk reads namespaces, on the kind "error" of a /K
+	// entry that could not be read: why, and the entry's reference and tree
+	// node ID ("" when it is direct).
+	readErr, readRef, readNodeID string
 }
 
 // StructElem is one structure element. Text fields are decoded text strings;
@@ -906,6 +911,7 @@ type StructElem struct {
 	Err           string       `json:"error,omitempty"`
 	sErr          string       // why /S is unusable; "" when S is set or /S was not read
 	readErr       string       // the guarded read of the element failed
+	kidsUnread    bool         // the read failed before all of /K was walked; set only when the walk reads namespaces
 	roleErr       string       // why the /RoleMap walk of /S stopped (cycle, empty name); "" otherwise
 	roleNames     []string     // printed names of the /RoleMap walk that struct-type-standard reads (see keyRoleNames); nil when S is ""
 

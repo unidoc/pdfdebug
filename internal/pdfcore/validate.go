@@ -288,19 +288,19 @@ var ruleRegistry = []rule{
 		id: "marked", profile: ProfilePDFUA2Structural, severity: "warning",
 		specRef: "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.8.1",
 		checks:  "catalog /MarkInfo /Marked is true",
-		check:   checkMarked,
+		check:   whenReadable(checkMarked, "MarkInfo", "Marked"),
 	},
 	{
 		id: "struct-tree-root", profile: ProfilePDFUA2Structural, severity: "warning",
 		specRef: "ISO 14289-2:2024, 8.2.1; ISO 32000-2:2020, 14.7.2",
 		checks:  "catalog has a /StructTreeRoot that is not null or a reference to a missing object (presence only, contents not read)",
-		check:   checkStructTreeRoot,
+		check:   whenReadable(checkStructTreeRoot, "StructTreeRoot"),
 	},
 	{
 		id: "lang", profile: ProfilePDFUA2Structural, severity: "warning",
 		specRef: "ISO 14289-2:2024, 8.4.4",
 		checks:  "catalog /Lang is a non-empty string",
-		check:   checkLang,
+		check:   whenReadable(checkLang, "Lang"),
 	},
 	{
 		id: "marked-content-balance", profile: ProfilePDFUA2Structural, severity: "warning",
@@ -329,13 +329,13 @@ var ruleRegistry = []rule{
 	{
 		id: "struct-elem-type", profile: ProfilePDFUA2Structural, severity: "error",
 		specRef:        "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.2",
-		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element that cannot be read is reported as not checked); role mapping is checked by struct-type-standard",
+		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element or other /K entry that cannot be read is reported as not checked, with everything below it); role mapping is checked by struct-type-standard",
 		checkStructure: checkStructElemType,
 	},
 	{
 		id: "struct-type-standard", profile: ProfilePDFUA2Structural, severity: "error",
 		specRef:        "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.3, 14.7.4.2, 14.8.4, 14.8.6",
-		checks:         "every structure element the walk reaches has an /S that is a standard structure type of its namespace (PDF 1.7, PDF 2.0 or MathML; PDF 1.7 when /NS is absent or does not lead to a dictionary) or that /RoleMapNS, and /RoleMap for a PDF 1.7 type, take to one; a mapping that returns to a type already met, a /RoleMapNS mapping to another type of a namespace already met and a mapping of more than 1000 steps are reported; /RoleMap may map one PDF 1.7 type to another; an element whose namespace cannot be read is reported as not checked; a common type without /NS is accepted; mappings no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
+		checks:         "every structure element the walk reaches has an /S that is a standard structure type of its namespace (PDF 1.7, PDF 2.0 or MathML; PDF 1.7 when /NS is absent or does not lead to a dictionary) or that /RoleMapNS, and /RoleMap for a PDF 1.7 type, take to one; a mapping that returns to a type already met, a /RoleMapNS mapping to another type of a namespace already met and a mapping of more than 1000 steps are reported; /RoleMap may map one PDF 1.7 type to another; an element whose namespace or role mapping cannot be read is reported as not checked; a common type without /NS is accepted; mappings no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
 		checkStructure: checkNamespacedStructType,
 	},
 	{
@@ -1005,6 +1005,26 @@ func checkLang(doc *DocumentState) ([]ruleHit, error) {
 		return nil, nil
 	}
 	return []ruleHit{{message: "document /Lang is missing (no default natural language)"}}, nil
+}
+
+// whenReadable returns check, preceded by a read of the catalog entry at path:
+// an entry that cannot be read leaves the rule not evaluated instead of being
+// taken for an absent one.
+func whenReadable(check func(*DocumentState) ([]ruleHit, error), path ...string) func(*DocumentState) ([]ruleHit, error) {
+	return func(doc *DocumentState) ([]ruleHit, error) {
+		d, err := readCatalog(doc)
+		if err != nil {
+			return nil, err
+		}
+		for i, key := range path {
+			v, err := doc.PDFContext.Dereference(d[key])
+			if err != nil {
+				return nil, fmt.Errorf("catalog /%s could not be read: %s", strings.Join(path[:i+1], " /"), asciiText(err.Error()))
+			}
+			d = asDict(v)
+		}
+		return check(doc)
+	}
 }
 
 // --- shared helpers ----------------------------------------------------------

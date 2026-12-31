@@ -1,6 +1,7 @@
 package pdfcore
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"unicode/utf8"
@@ -140,8 +141,13 @@ type namespaceWalk struct {
 	// roleMapNotName maps each raw /RoleMap key whose value is not a name to
 	// that value's kind.
 	roleMapNotName map[string]string
-	// failed holds what reading an object panicked with, by object number, so
-	// an unreadable object named by many elements is parsed once.
+	// roleMapErr is why /RoleMap could not be read; roleMapErrs holds the same
+	// for the value of each raw key.
+	roleMapErr  error
+	roleMapErrs map[string]error
+	// failed holds what reading an object failed with, an unreadable or a
+	// panic value, by object number, so an unreadable object named by many
+	// elements is parsed once.
 	failed map[int]any
 }
 
@@ -161,6 +167,7 @@ func newNamespaceWalk() *namespaceWalk {
 		types:   map[structType]*typeResult{},
 
 		roleMapNotName: map[string]string{},
+		roleMapErrs:    map[string]error{},
 		failed:         map[int]any{},
 	}
 	nw.def = &structNamespace{id: nw.uriID(pdf17NamespaceURI), uri: pdf17NamespaceURI, hasURI: true, isDefault: true}
@@ -205,14 +212,26 @@ func guardNamespaces(fn func(), fail func(msg string)) {
 
 // mustDeref resolves o and panics with an unreadable when o cannot be read, so
 // guardNamespaces reports it instead of taking the object for a missing one.
-// An object that failed once fails again without a read.
 func (w *structureWalker) mustDeref(o pdfcpu_types.Object) pdfcpu_types.Object {
+	v, err := w.tryDeref(o)
+	if err != nil {
+		panic(unreadable{err})
+	}
+	return v
+}
+
+// tryDeref resolves o, with an error when o cannot be read. An object that
+// failed once, by an error or a panic, fails the same way without a read.
+func (w *structureWalker) tryDeref(o pdfcpu_types.Object) (pdfcpu_types.Object, error) {
 	ref, isRef := o.(pdfcpu_types.IndirectRef)
 	if !isRef {
-		return o
+		return o, nil
 	}
 	n := ref.ObjectNumber.Value()
 	if r, ok := w.ns.failed[n]; ok {
+		if u, ok := r.(unreadable); ok {
+			return nil, u.err
+		}
 		panic(r)
 	}
 	defer func() {
@@ -223,9 +242,10 @@ func (w *structureWalker) mustDeref(o pdfcpu_types.Object) pdfcpu_types.Object {
 	}()
 	v, err := w.ctx.Dereference(o)
 	if err != nil {
-		panic(unreadable{err})
+		w.ns.failed[n] = unreadable{err}
+		return nil, err
 	}
-	return v
+	return v, nil
 }
 
 // namespaceOf resolves o to a namespace dictionary. ns is nil when o does not
@@ -397,12 +417,16 @@ type roleStep struct {
 // roleStepOf returns the mapping of t: the /RoleMapNS of its namespace when it
 // has one, else /RoleMap for a type in the PDF 1.7 namespace. A /RoleMapNS
 // name, and an array whose second item leads to no dictionary, give a type in
-// the default namespace.
+// the default namespace. It panics with an unreadable when the mapping cannot
+// be read.
 func (w *structureWalker) roleStepOf(t structType) roleStep {
 	roleMap, ok := w.mustDeref(t.ns.roleMap).(pdfcpu_types.Dict)
 	if !ok {
 		if !t.ns.hasURI || t.ns.uri != pdf17NamespaceURI {
 			return roleStep{}
+		}
+		if err := cmp.Or(w.ns.roleMapErr, w.ns.roleMapErrs[t.name]); err != nil {
+			panic(unreadable{err})
 		}
 		if to, ok := w.roleMap[t.name]; ok {
 			return roleStep{to: structType{to, w.ns.def}, mapped: true, viaRoleMap: true}
