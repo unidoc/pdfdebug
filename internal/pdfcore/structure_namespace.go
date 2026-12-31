@@ -141,14 +141,6 @@ type namespaceWalk struct {
 	// roleMapNotName maps each raw /RoleMap key whose value is not a name to
 	// that value's kind.
 	roleMapNotName map[string]string
-	// roleMapErr is why /RoleMap could not be read; roleMapErrs holds the same
-	// for the value of each raw key.
-	roleMapErr  error
-	roleMapErrs map[string]error
-	// failed holds what reading an object failed with, an unreadable or a
-	// panic value, by object number, so an unreadable object named by many
-	// elements is parsed once.
-	failed map[int]any
 }
 
 // namespaceString is a decoded /NS string; ok is false when the value is not a
@@ -167,8 +159,6 @@ func newNamespaceWalk() *namespaceWalk {
 		types:   map[structType]*typeResult{},
 
 		roleMapNotName: map[string]string{},
-		roleMapErrs:    map[string]error{},
-		failed:         map[int]any{},
 	}
 	nw.def = &structNamespace{id: nw.uriID(pdf17NamespaceURI), uri: pdf17NamespaceURI, hasURI: true, isDefault: true}
 	return nw
@@ -189,9 +179,6 @@ func (nw *namespaceWalk) uriID(uri string) int {
 	}
 	return id
 }
-
-// unreadable is what mustDeref panics with when pdfcpu returns an error.
-type unreadable struct{ err error }
 
 // guardNamespaces is guard for the namespace reads: the error of an unreadable
 // object reaches fail as it is, not as a panic.
@@ -218,34 +205,6 @@ func (w *structureWalker) mustDeref(o pdfcpu_types.Object) pdfcpu_types.Object {
 		panic(unreadable{err})
 	}
 	return v
-}
-
-// tryDeref resolves o, with an error when o cannot be read. An object that
-// failed once, by an error or a panic, fails the same way without a read.
-func (w *structureWalker) tryDeref(o pdfcpu_types.Object) (pdfcpu_types.Object, error) {
-	ref, isRef := o.(pdfcpu_types.IndirectRef)
-	if !isRef {
-		return o, nil
-	}
-	n := ref.ObjectNumber.Value()
-	if r, ok := w.ns.failed[n]; ok {
-		if u, ok := r.(unreadable); ok {
-			return nil, u.err
-		}
-		panic(r)
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			w.ns.failed[n] = r
-			panic(r)
-		}
-	}()
-	v, err := w.ctx.Dereference(o)
-	if err != nil {
-		w.ns.failed[n] = unreadable{err}
-		return nil, err
-	}
-	return v, nil
 }
 
 // namespaceOf resolves o to a namespace dictionary. ns is nil when o does not
@@ -425,7 +384,7 @@ func (w *structureWalker) roleStepOf(t structType) roleStep {
 		if !t.ns.hasURI || t.ns.uri != pdf17NamespaceURI {
 			return roleStep{}
 		}
-		if err := cmp.Or(w.ns.roleMapErr, w.ns.roleMapErrs[t.name]); err != nil {
+		if err := cmp.Or(w.roleMapErr, w.roleMapErrs[t.name]); err != nil {
 			panic(unreadable{err})
 		}
 		if to, ok := w.roleMap[t.name]; ok {

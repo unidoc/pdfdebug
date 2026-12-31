@@ -327,11 +327,11 @@ func rootUnreadable(rep *StructureReport) error {
 // checkStructElemType flags every structure element reached from
 // /StructTreeRoot /K whose /S is absent, empty or not a name (ISO 32000-1
 // and 32000-2 14.7.2), and, as not checked, every element whose read failed
-// before its /S was read. When the walk reads namespaces, a /K entry that could
-// not be read and an element whose /K was not walked in full are reported as
-// not checked too. A structure tree root that is not a dictionary or could not be read
-// leaves the rule not evaluated; an absent root, a dangling reference
-// included, is struct-tree-root's finding, not this rule's.
+// before its /S was read, every /K entry that could not be read and every
+// element whose /K was not walked in full. A structure tree root that is not a
+// dictionary or could not be read leaves the rule not evaluated; an absent
+// root, a dangling reference included, is struct-tree-root's finding, not this
+// rule's.
 func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := rootUnreadable(rep); err != nil {
 		return nil, err
@@ -369,8 +369,9 @@ func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, err
 // mapping to the empty name, a walk whose first standard type /RoleMap maps
 // further, and a walk that reaches no standard type (naming a /RoleMap entry
 // whose value is not a name when the walk ends there). At most one finding
-// per element, in that order. An element whose read failed before its role walk is reported
-// as not checked. Elements without a usable /S are struct-elem-type's. A
+// per element, in that order. An element whose read failed before its role walk,
+// or whose walk needs a /RoleMap entry that could not be read, is reported as
+// not checked. Elements without a usable /S are struct-elem-type's. A
 // structure tree root that is not a dictionary or could not be read leaves
 // the rule not evaluated.
 func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
@@ -385,6 +386,10 @@ func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit,
 		e := k.Element
 		if e.readErr != "" && len(e.roleNames) == 0 {
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its role mapping was not checked", elementName(k, holder), asciiText(e.readErr))))
+			return
+		}
+		if e.roleReadErr != "" {
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s: %s; its role mapping was not checked", elementName(k, holder), asciiText(e.roleReadErr))))
 			return
 		}
 		path := e.roleNames

@@ -35,9 +35,11 @@ The three command families use different contracts.
   `pdfua-1-structural` the error rules are `mcid-in-parent-tree` (an MCID
   that does not reach the ParentTree or cannot be read, or page content that
   cannot be read or decoded, so its MCIDs were not checked),
-  `struct-elem-type` (a structure element without a usable `/S`),
+  `struct-elem-type` (a structure element without a usable `/S`, or a `/K`
+  entry that cannot be read),
   `struct-type-standard` (an `/S` that `/RoleMap` does not take to a standard
-  structure type, a `/RoleMap` cycle, or a remapped standard type) and
+  structure type, a `/RoleMap` cycle, a remapped standard type, or a
+  `/RoleMap` entry that cannot be read) and
   `objr-struct-parent` (an OBJR whose object does not point back to its
   element through `/StructParent` and the ParentTree). Under
   `pdfua-2-structural` they are the same four, with `struct-type-standard`

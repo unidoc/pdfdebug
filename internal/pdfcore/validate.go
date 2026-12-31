@@ -227,19 +227,19 @@ var ruleRegistry = []rule{
 		id: "marked", profile: ProfilePDFUA1Structural, severity: "warning",
 		specRef: "ISO 14289-1:2014, 7.1",
 		checks:  "catalog /MarkInfo /Marked is true",
-		check:   checkMarked,
+		check:   whenReadable(checkMarked, "MarkInfo", "Marked"),
 	},
 	{
 		id: "struct-tree-root", profile: ProfilePDFUA1Structural, severity: "warning",
 		specRef: "ISO 14289-1:2014, 7.1",
 		checks:  "catalog has a /StructTreeRoot that is not null or a reference to a missing object (presence only, contents not read)",
-		check:   checkStructTreeRoot,
+		check:   whenReadable(checkStructTreeRoot, "StructTreeRoot"),
 	},
 	{
 		id: "lang", profile: ProfilePDFUA1Structural, severity: "warning",
 		specRef: "ISO 14289-1:2014, 7.2",
 		checks:  "catalog /Lang is a non-empty string",
-		check:   checkLang,
+		check:   whenReadable(checkLang, "Lang"),
 	},
 	{
 		id: "marked-content-balance", profile: ProfilePDFUA1Structural, severity: "warning",
@@ -268,13 +268,13 @@ var ruleRegistry = []rule{
 	{
 		id: "struct-elem-type", profile: ProfilePDFUA1Structural, severity: "error",
 		specRef:        "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.2",
-		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element that cannot be read is reported as not checked); role mapping is checked by struct-type-standard",
+		checks:         "every structure element reached from /StructTreeRoot /K has a non-empty /S name (absent, empty or not a name is reported, and an element or other /K entry that cannot be read is reported as not checked, with everything below it); role mapping is checked by struct-type-standard",
 		checkStructure: checkStructElemType,
 	},
 	{
 		id: "struct-type-standard", profile: ProfilePDFUA1Structural, severity: "error",
 		specRef:        "ISO 14289-1:2014, 7.1; ISO 32000-1:2008, 14.7.3, 14.8.4",
-		checks:         "every structure element's /S, followed through /RoleMap to the first standard structure type of ISO 32000-1 14.8.4, reaches one; a /RoleMap cycle or a mapping to an empty name is reported, and so is an element whose walk reaches a standard type that /RoleMap maps further; /RoleMap entries no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
+		checks:         "every structure element's /S, followed through /RoleMap to the first standard structure type of ISO 32000-1 14.8.4, reaches one; a /RoleMap cycle or a mapping to an empty name is reported, and so is an element whose walk reaches a standard type that /RoleMap maps further; /RoleMap entries no element reaches are not checked; an element whose role mapping cannot be read is reported as not checked; an element without a usable /S is left to struct-elem-type",
 		checkStructure: checkStructTypeStandard,
 	},
 	{

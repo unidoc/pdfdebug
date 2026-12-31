@@ -60,12 +60,12 @@ in a direct namespace dictionary the finding is on the element, for the first
 such entry only. An element whose namespaces cannot be read is reported there as
 not checked.
 
-An object that exists but cannot be parsed is not taken for a missing one under
-this profile. A structure element or other `/K` entry that cannot be read is a
+Neither profile takes an object that exists but cannot be parsed for a missing
+one. A structure element or other `/K` entry that cannot be read is a
 `struct-elem-type` error that says nothing below it was checked, a type whose
 `/RoleMap` or `/RoleMapNS` entry cannot be read is reported as not checked, and
 a structure tree root or catalog entry that cannot be read leaves its rules not
-evaluated. `pdfua-1-structural` treats most such objects as absent.
+evaluated.
 
 The profile does not
 check that the root's only child is a PDF 2.0 `Document`, which types may

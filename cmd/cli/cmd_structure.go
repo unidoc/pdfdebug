@@ -105,9 +105,12 @@ func writeStructureHeader(b *strings.Builder, r *pdfcore.StructureReport) {
 		line += fmt.Sprintf("  (ParentTreeNextKey %d)", *r.ParentTreeNextKey)
 	}
 	b.WriteString(line + "\n")
-	if r.HasParentTree {
+	switch {
+	case r.HasParentTree:
 		b.WriteString("ParentTree: " + orText(r.ParentTreeRef, "(direct)") + "\n")
-	} else {
+	case r.ParentTreeUnread():
+		b.WriteString("ParentTree: not read\n")
+	default:
 		b.WriteString("ParentTree: absent\n")
 	}
 	marked := "absent"

@@ -1,6 +1,7 @@
 package pdfcore
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -66,9 +67,14 @@ type structureWalker struct {
 	// the page-tree walk.
 	pageNums map[int]int
 	roleMap  map[string]string
-	// roleWalks holds the mapRole result per raw /S, so elements with the
-	// same /S walk /RoleMap once and share one roleNames. Unused when ns is set.
-	roleWalks map[string]roleWalk
+	// roleMapErr is why /RoleMap could not be read; roleMapErrs holds the same
+	// for the value of each raw key.
+	roleMapErr  error
+	roleMapErrs map[string]error
+	// roleWalks holds the /RoleMap walk of every raw name met, so each mapping
+	// is followed once and elements with the same /S share one roleNames.
+	// Unused when ns is set.
+	roleWalks map[string]*roleWalk
 	// visited holds the object numbers of every element and indirect /K
 	// array already walked.
 	visited map[int]bool
@@ -86,16 +92,65 @@ type structureWalker struct {
 	streamMemo map[string]decodedStream
 	// decodes counts content stream decodes.
 	decodes int
+	// failed holds what reading an object failed with, an unreadable or a
+	// panic value, by object number, so an unreadable object named in many
+	// places is parsed once.
+	failed map[int]any
 	// ns holds the namespace state; nil when the walk does not read /NS,
 	// /Namespaces and /RoleMapNS.
 	ns *namespaceWalk
 }
 
-// roleWalk is one mapRole result.
+// roleWalk is the walk of one raw name through /RoleMap. Names are kept in
+// their printed form, except where noted.
 type roleWalk struct {
-	mapped string
-	path   []string
-	msg    string
+	// n counts the names of the walk, the start and a repeated one included.
+	n int
+	// first and last are the ends of the walk. std is its first standard
+	// structure type, stdNext the name after it and stdLeft how many names
+	// follow it; std is "" when there is none.
+	first, last, std, stdNext string
+	stdLeft                   int
+	// end is the raw name the walk ends at, "" when it was stopped.
+	end string
+	// msg says why the walk was stopped. For a cycle it is set by roleWalkOf.
+	msg   string
+	cycle bool
+	// readErr is why a /RoleMap entry the walk needs could not be read.
+	readErr error
+	// names is what keyNames returned.
+	names []string
+}
+
+// before returns the walk that starts at the raw name s, which maps to the
+// start of r.
+func (r *roleWalk) before(s string) *roleWalk {
+	w := *r
+	w.n, w.first, w.names = r.n+1, nameText(s), nil
+	if standardStructTypes[w.first] {
+		w.std, w.stdNext, w.stdLeft = w.first, r.first, r.n
+	}
+	return &w
+}
+
+// keyNames returns the names of the walk that struct-type-standard reads: the
+// first, the first standard structure type and the name after it, and the
+// last, in walk order. Keeping only these holds memory to a few names per
+// distinct /S however long the chain is.
+func (r *roleWalk) keyNames() []string {
+	names, at := []string{r.first}, 0
+	if r.std != "" {
+		if std := r.n - 1 - r.stdLeft; std > 0 {
+			names, at = append(names, r.std), std
+		}
+		if r.stdLeft > 0 {
+			names, at = append(names, r.stdNext), at+1
+		}
+	}
+	if at != r.n-1 {
+		names = append(names, r.last)
+	}
+	return names
 }
 
 // decodedStream is one content stream's tokens, or the error that stopped
@@ -117,12 +172,15 @@ func newStructureWalker(ctx *pdfcpu_model.Context) *structureWalker {
 		},
 		pageNums:   map[int]int{},
 		roleMap:    map[string]string{},
-		roleWalks:  map[string]roleWalk{},
+		roleWalks:  map[string]*roleWalk{},
 		visited:    map[int]bool{},
 		claims:     map[int]map[int][]string{},
 		parentTree: map[int]pdfcpu_types.Object{},
 		streamUses: map[string]int{},
 		streamMemo: map[string]decodedStream{},
+
+		roleMapErrs: map[string]error{},
+		failed:      map[int]any{},
 	}
 }
 
@@ -216,21 +274,54 @@ func (w *structureWalker) problem(where, msg string) {
 // deref resolves o, returning nil for a dangling reference and for an object
 // that cannot be read; readError tells the two apart.
 func (w *structureWalker) deref(o pdfcpu_types.Object) pdfcpu_types.Object {
-	if w.ns != nil {
-		v, _ := w.tryDeref(o)
-		return v
-	}
-	return derefIn(w.ctx, o)
+	v, _ := w.tryDeref(o)
+	return v
 }
 
-// readError returns why o cannot be read, or nil. It is always nil when the
-// walk does not read namespaces.
+// readError returns why o cannot be read, or nil.
 func (w *structureWalker) readError(o pdfcpu_types.Object) error {
-	if w.ns == nil {
-		return nil
-	}
 	_, err := w.tryDeref(o)
 	return err
+}
+
+// unresolved says, as a clause that follows its name, why o resolves to
+// nothing: it cannot be read, or it names no object.
+func (w *structureWalker) unresolved(o pdfcpu_types.Object) string {
+	if err := w.readError(o); err != nil {
+		return "could not be read: " + err.Error()
+	}
+	return "does not resolve to an object"
+}
+
+// unreadable is what mustDeref panics with when pdfcpu returns an error.
+type unreadable struct{ err error }
+
+// tryDeref resolves o, with an error when o cannot be read. An object that
+// failed once, by an error or a panic, fails the same way without a read.
+func (w *structureWalker) tryDeref(o pdfcpu_types.Object) (pdfcpu_types.Object, error) {
+	ref, isRef := o.(pdfcpu_types.IndirectRef)
+	if !isRef {
+		return o, nil
+	}
+	n := ref.ObjectNumber.Value()
+	if r, ok := w.failed[n]; ok {
+		if u, ok := r.(unreadable); ok {
+			return nil, u.err
+		}
+		panic(r)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			w.failed[n] = r
+			panic(r)
+		}
+	}()
+	v, err := w.ctx.Dereference(o)
+	if err != nil {
+		w.failed[n] = unreadable{err}
+		return nil, err
+	}
+	return v, nil
 }
 
 // readTree fills the report from the catalog, the structure tree root and the
@@ -316,10 +407,15 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 	if !found || rootObj == nil {
 		return
 	}
+	where := "StructTreeRoot"
 	if err := w.readError(rootObj); err != nil {
 		r.HasStructTree = true
+		if ref, ok := rootObj.(pdfcpu_types.IndirectRef); ok {
+			r.RootRef = refString(ref)
+			where += " " + r.RootRef
+		}
 		r.rootReadFailed = err.Error()
-		w.problem("StructTreeRoot", "the structure tree root could not be read: "+r.rootReadFailed)
+		w.problem(where, "the structure tree root could not be read: "+r.rootReadFailed)
 		return
 	}
 	// A reference to a missing object is null (ISO 32000-1 7.3.10), so the
@@ -329,7 +425,6 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 		return
 	}
 	r.HasStructTree = true
-	where := "StructTreeRoot"
 	if ref, ok := rootObj.(pdfcpu_types.IndirectRef); ok {
 		r.RootRef = refString(ref)
 		where += " " + r.RootRef
@@ -348,15 +443,21 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 	})
 }
 
+// ParentTreeUnread reports whether the read of the structure tree root failed
+// before its /ParentTree was reached, so it is not known whether there is one.
+func (r *StructureReport) ParentTreeUnread() bool {
+	return r.rootReadFailed != "" && !r.HasParentTree
+}
+
 // readRoot reads /RoleMap, /ParentTreeNextKey, /ParentTree and, when the walk
 // reads namespaces, /Namespaces, then walks the root's /K.
 func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 	r := w.report
 	if o, found := root.Find("RoleMap"); found {
 		if err := w.readError(o); err != nil {
-			w.ns.roleMapErr = err
-		}
-		if rm, ok := w.deref(o).(pdfcpu_types.Dict); ok {
+			w.roleMapErr = err
+			w.problem(where, "/RoleMap could not be read: "+err.Error())
+		} else if rm, ok := w.deref(o).(pdfcpu_types.Dict); ok {
 			keys := make([]string, 0, len(rm))
 			for k := range rm {
 				keys = append(keys, k)
@@ -364,11 +465,11 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 			sort.Strings(keys)
 			for _, k := range keys {
 				v := w.deref(rm[k])
-				if err := w.readError(rm[k]); err != nil {
-					w.ns.roleMapErrs[k] = err
-				}
 				to := nameOf(v)
-				if _, isName := v.(pdfcpu_types.Name); !isName {
+				if err := w.readError(rm[k]); err != nil {
+					w.roleMapErrs[k] = err
+					w.problem(where, fmt.Sprintf("/RoleMap /%s could not be read: %v", nameText(k), err))
+				} else if _, isName := v.(pdfcpu_types.Name); !isName {
 					w.problem(where, fmt.Sprintf("/RoleMap /%s maps to %s, not a name", nameText(k), objKind(v)))
 					if r.roleMapNotName == nil {
 						r.roleMapNotName = map[string]string{}
@@ -440,11 +541,7 @@ func (w *structureWalker) walkK(k pdfcpu_types.Object, owner string, page, depth
 			continue
 		}
 		var kid *StructKid
-		if w.ns == nil {
-			kid = w.kid(item, owner, page, depth)
-		} else {
-			guard(func() { kid = w.kid(item, owner, page, depth) }, func(msg string) { kid = w.unreadKid(item, msg) })
-		}
+		guard(func() { kid = w.kid(item, owner, page, depth) }, func(msg string) { kid = w.unreadKid(item, msg) })
 		kid.index = i
 		kids = append(kids, kid)
 	}
@@ -507,6 +604,7 @@ func (w *structureWalker) unreadKid(raw pdfcpu_types.Object, msg string) *Struct
 	k.readErr = msg
 	if ref, ok := raw.(pdfcpu_types.IndirectRef); ok {
 		k.readRef, k.readNodeID = refString(ref), nodeIDForRef(ref)
+		k.Err = k.readRef + " " + k.Err
 	}
 	return k
 }
@@ -607,7 +705,7 @@ func (w *structureWalker) objrKid(d pdfcpu_types.Dict, owner string, page int) *
 		case pdfcpu_types.StreamDict:
 			td = t.Dict
 		case nil:
-			k.objErr = fmt.Sprintf("OBJR /Obj %s does not resolve to an object", k.ObjRef)
+			k.objErr = fmt.Sprintf("OBJR /Obj %s %s", k.ObjRef, w.unresolved(ref))
 		default:
 			k.objErr = fmt.Sprintf("OBJR /Obj %s is %s, not a dictionary or stream", k.ObjRef, objKind(target))
 		}
@@ -683,7 +781,7 @@ func (w *structureWalker) elementKid(d pdfcpu_types.Dict, ref *pdfcpu_types.Indi
 	w.report.Counts.Elements++
 	guard(func() { w.readElement(d, e, id, parentPage, depth) }, func(msg string) {
 		e.readErr = msg
-		e.kidsUnread = w.ns != nil && d["K"] != nil
+		e.kidsUnread = d["K"] != nil
 		e.Err = joinErr(e.Err, "element could not be read: "+msg)
 	})
 	return &StructKid{Kind: "element", Element: e, Page: e.Page, PageInherited: e.PageInherited}
@@ -717,17 +815,17 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	}
 	// The namespace walk judges the type instead when it runs.
 	if rawS != "" && w.ns == nil {
-		rw, ok := w.roleWalks[rawS]
-		if !ok {
-			var path []string
-			rw.mapped, path, rw.msg = w.mapRole(rawS)
-			rw.path = keyRoleNames(path)
-			w.roleWalks[rawS] = rw
+		rw := w.roleWalkOf(rawS)
+		if rw.n > 1 {
+			e.MappedS = nameText(rw.end)
 		}
-		e.MappedS = nameText(rw.mapped)
-		e.roleNames = rw.path
+		e.roleNames = rw.names
 		e.roleErr = rw.msg
 		errs = appendErr(errs, rw.msg)
+		if rw.readErr != nil {
+			e.roleReadErr = "/RoleMap could not be read: " + rw.readErr.Error()
+			errs = append(errs, e.roleReadErr)
+		}
 	}
 	if w.ns != nil {
 		guardNamespaces(func() { w.readElementNamespace(d, e, rawS) }, func(msg string) { e.nsReadErr = msg })
@@ -767,60 +865,83 @@ func (w *structureWalker) readElement(d pdfcpu_types.Dict, e *StructElem, id str
 	e.Kids = w.walkK(d["K"], id, e.Page, depth)
 }
 
-// keyRoleNames keeps the names of a /RoleMap walk that struct-type-standard
-// reads: the first, the first standard structure type and the name after it,
-// and the last, in walk order. Keeping only these holds memory to a few names
-// per distinct /S however long the chain is.
-func keyRoleNames(path []string) []string {
-	if len(path) == 0 {
-		return nil
+// maxCycleNames is how many names a /RoleMap cycle may have before its message
+// leaves out the middle ones.
+const maxCycleNames = 100
+
+// roleWalkOf follows the raw name s through /RoleMap until a name with no
+// mapping. A cycle or a mapping to the empty name stops the walk and is
+// described in msg.
+func (w *structureWalker) roleWalkOf(s string) *roleWalk {
+	r := w.followRoleMap(s)
+	if r.names != nil {
+		return r
 	}
-	keep := []int{0}
-	if std := slices.IndexFunc(path, func(n string) bool { return standardStructTypes[n] }); std > 0 {
-		keep = append(keep, std)
-		if std+1 < len(path) {
-			keep = append(keep, std+1)
+	r.names = r.keyNames()
+	if r.cycle {
+		names := make([]string, 0, min(r.n, maxCycleNames))
+		shown := r.n
+		if shown > maxCycleNames {
+			shown = maxCycleNames / 2
 		}
-	} else if std == 0 && len(path) > 1 {
-		keep = append(keep, 1)
+		for cur := s; len(names) < shown; cur = w.roleMap[cur] {
+			names = append(names, nameText(cur))
+		}
+		if shown < r.n {
+			names = append(names, fmt.Sprintf("... (%d more)", r.n-shown-1), r.last)
+		}
+		r.msg = "/RoleMap cycle: " + strings.Join(names, " -> ")
 	}
-	if last := len(path) - 1; keep[len(keep)-1] != last {
-		keep = append(keep, last)
-	}
-	names := make([]string, len(keep))
-	for i, k := range keep {
-		names[i] = path[k]
-	}
-	return names
+	return r
 }
 
-// mapRole follows the raw name s through /RoleMap until a name with no
-// mapping, and returns that raw name and the printed names of the walk, s
-// first. A cycle or a mapping to the empty name stops the walk and is
-// returned as msg (names printed through nameText) with mapped "".
-func (w *structureWalker) mapRole(s string) (mapped string, path []string, msg string) {
-	seen := map[string]bool{s: true}
-	path = []string{nameText(s)}
-	cur := s
-	for {
-		to, ok := w.roleMap[cur]
-		if !ok {
+// followRoleMap returns the walk of the raw name s and records it, with that
+// of every name on the way, in roleWalks.
+func (w *structureWalker) followRoleMap(s string) *roleWalk {
+	var path []string
+	at := map[string]int{}
+	var r *roleWalk
+	for cur := s; r == nil; {
+		if known, ok := w.roleWalks[cur]; ok {
+			r = known
 			break
 		}
-		if to == "" {
-			return "", path, fmt.Sprintf("/RoleMap maps /%s to an empty name", nameText(cur))
+		if i, met := at[cur]; met {
+			// Each name of the cycle starts a walk that ends at itself.
+			for _, name := range path[i:] {
+				text := nameText(name)
+				w.roleWalks[name] = &roleWalk{n: len(path) - i + 1, first: text, last: text, cycle: true}
+			}
+			path, r = path[:i], w.roleWalks[cur]
+			break
 		}
-		path = append(path, nameText(to))
-		if seen[to] {
-			return "", path, "/RoleMap cycle: " + strings.Join(path, " -> ")
+		to, mapped := w.roleMap[cur]
+		text := nameText(cur)
+		end := roleWalk{n: 1, first: text, last: text}
+		if standardStructTypes[text] {
+			end.std = text
 		}
-		seen[to] = true
-		cur = to
+		switch err := cmp.Or(w.roleMapErr, w.roleMapErrs[cur]); {
+		case err != nil:
+			end.readErr = err
+		case !mapped:
+			end.end = cur
+		case to == "":
+			end.msg = fmt.Sprintf("/RoleMap maps /%s to an empty name", text)
+		default:
+			at[cur] = len(path)
+			path = append(path, cur)
+			cur = to
+			continue
+		}
+		r = &end
+		w.roleWalks[cur] = r
 	}
-	if cur == s {
-		return "", path, ""
+	for _, name := range slices.Backward(path) {
+		r = r.before(name)
+		w.roleWalks[name] = r
 	}
-	return cur, path, ""
+	return r
 }
 
 // pageOf resolves a /Pg value to a page number. pgRef is its "N G R" (or
@@ -836,7 +957,7 @@ func (w *structureWalker) pageOf(pg pdfcpu_types.Object) (page int, pgRef, msg s
 	}
 	target := w.deref(ref)
 	if target == nil {
-		return 0, pgRef, fmt.Sprintf("/Pg %s does not resolve to an object", pgRef)
+		return 0, pgRef, fmt.Sprintf("/Pg %s %s", pgRef, w.unresolved(ref))
 	}
 	return 0, pgRef, fmt.Sprintf("/Pg %s is %s that is not a page in the page tree", pgRef, objKind(target))
 }
@@ -864,6 +985,10 @@ func (w *structureWalker) readPageParentTree(leaf *pageLeaf, sp *StructPage) {
 	}
 	key := int(n)
 	sp.StructParents = &key
+	if w.report.ParentTreeUnread() {
+		sp.ParentTreeErr = fmt.Sprintf("/StructParents %d was not looked up: the structure tree root could not be read", key)
+		return
+	}
 	if !w.report.HasParentTree {
 		sp.ParentTreeErr = fmt.Sprintf("/StructParents %d but the document has no ParentTree", key)
 		return
@@ -899,7 +1024,7 @@ func (w *structureWalker) elementRefOf(o pdfcpu_types.Object) (ref, s, msg strin
 	d, ok := target.(pdfcpu_types.Dict)
 	if !ok {
 		if target == nil {
-			return ref, "", ref + " does not resolve to an object"
+			return ref, "", ref + " " + w.unresolved(r)
 		}
 		return ref, "", fmt.Sprintf("%s is %s, not an element", ref, objKind(target))
 	}
@@ -1024,7 +1149,7 @@ func (w *structureWalker) propertyLookup(leaf *pageLeaf) propertyLookup {
 		}
 		v := w.deref(mcid)
 		if v == nil {
-			return nil, fmt.Errorf("/MCID in property list /%s does not resolve to an object", nameText(name))
+			return nil, fmt.Errorf("/MCID in property list /%s %s", nameText(name), w.unresolved(mcid))
 		}
 		return v, nil
 	}
