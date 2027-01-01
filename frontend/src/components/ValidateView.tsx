@@ -1,7 +1,7 @@
 /**
  * @file Validate view -- document-level panel for a named subset of structural
  * checks. A "Run checks" action with a profile selector runs the bounded
- * PDF/A-1b or PDF/UA-1-structural rule set, pdfcpu's own validator on a
+ * PDF/A-1b, PDF/UA-1 or PDF/UA-2 structural rule set, pdfcpu's own validator on a
  * separate parse, or the object syntax check (every object re-read with
  * pdfcpu's strict parser on a separate parse). A Validate run request for the shown tab (the pdfcpu
  * banner's Details) selects its profile and runs it. Each result shows either a clean
@@ -84,6 +84,7 @@ const DEFAULT_PROFILE = 'pdfa-1b';
 const PROFILES: { value: string; label: string }[] = [
   { value: 'pdfa-1b', label: 'PDF/A-1b (structural subset)' },
   { value: 'pdfua-1-structural', label: 'PDF/UA-1 (structural subset)' },
+  { value: 'pdfua-2-structural', label: 'PDF/UA-2 (structural subset)' },
   { value: 'pdfcpu', label: 'pdfcpu validator' },
   { value: 'syntax', label: 'Object syntax (pdfcpu parser)' },
 ];
@@ -201,13 +202,14 @@ function RulesChecked({
             {result.scope}
           </div>
           <div data-testid="validate-rules">
-            {/* One grid for all rows so the columns line up; a long description
-            wraps inside its own column, next to the rule it belongs to. */}
-            <div className="grid grid-cols-[max-content_max-content_max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs font-mono">
+            {/* One grid for all rows so the columns line up; a long spec
+            reference or description wraps inside its own column, so neither
+            takes the other's width in a narrow window. */}
+            <div className="grid grid-cols-[max-content_minmax(0,1fr)_max-content_minmax(0,2fr)] gap-x-3 gap-y-1 text-xs font-mono">
               {result.rules.map((rule) => (
                 <div key={rule.ruleId} className="contents" data-testid="validate-rule">
                   <span className="text-text">{rule.ruleId}</span>
-                  <span className="text-text-muted">{rule.specRef}</span>
+                  <span className="text-text-muted break-words">{rule.specRef}</span>
                   <span className="text-text">{ruleOutcome(rule)}</span>
                   <span className="text-text-muted break-words">{rule.checks}</span>
                 </div>

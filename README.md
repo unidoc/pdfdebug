@@ -19,7 +19,7 @@ UniDoc PDF Debugger is a desktop PDF structure inspector that exposes the intern
 - Object detail, with the selected object's PDF source in a pane below the navigator
 - Content stream viewer with PDF operator decoding, and image preview with sample-interpretation metadata
 - XREF table, embedded files, `/Info` and XMP metadata, and digital signatures (decomposed, no trust verdict)
-- Structural validation against a named subset of PDF/A-1b or PDF/UA-1 rules (not a conformance verdict)
+- Structural validation against a named subset of PDF/A-1b, PDF/UA-1 or PDF/UA-2 rules (not a conformance verdict)
 - Structural diff of two PDFs, aligned by path rather than object number
 - Find an object by reference, or jump to a page by number
 - A `pdfdebug` CLI that covers the same inspection surface, with plain-text or JSON output
@@ -189,6 +189,7 @@ pdfdebug dump tree --depth 3 sample.pdf
 pdfdebug dump object --ref "7 0 R" sample.pdf
 pdfdebug dump pages sample.pdf
 pdfdebug validate --profile pdfua-1-structural sample.pdf
+pdfdebug validate --profile pdfua-2-structural sample.pdf
 pdfdebug validate --profile pdfcpu sample.pdf
 pdfdebug validate --profile syntax sample.pdf
 pdfdebug diff old.pdf new.pdf

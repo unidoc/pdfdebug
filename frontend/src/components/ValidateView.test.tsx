@@ -4,8 +4,8 @@
  * Component contract:
  *  - Document-level Validate panel with a "Run checks" action
  *    (data-testid="validate-run") and a profile selector
- *    (data-testid="validate-profile"): pdfa-1b (default) and
- *    pdfua-1-structural.
+ *    (data-testid="validate-profile"): pdfa-1b (default),
+ *    pdfua-1-structural, pdfua-2-structural, pdfcpu and syntax.
  *  - Running calls the Validate(tabId, profile) binding and renders the
  *    returned problems GROUPED BY SEVERITY: data-testid="validate-group-error"
  *    and data-testid="validate-group-warning".
@@ -490,9 +490,20 @@ describe('ValidateView scope and rules checked', () => {
     expect(options).toEqual([
       { value: 'pdfa-1b', label: 'PDF/A-1b (structural subset)' },
       { value: 'pdfua-1-structural', label: 'PDF/UA-1 (structural subset)' },
+      { value: 'pdfua-2-structural', label: 'PDF/UA-2 (structural subset)' },
       { value: 'pdfcpu', label: 'pdfcpu validator' },
       { value: 'syntax', label: 'Object syntax (pdfcpu parser)' },
     ]);
+  });
+
+  test('selecting PDF/UA-2 runs pdfua-2-structural', async () => {
+    mockValidate.mockResolvedValue({ ...scopedCleanResult, profile: 'pdfua-2-structural' });
+    render(<ValidateView tabId="tab-1" active onNavigate={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId('validate-profile'), { target: { value: 'pdfua-2-structural' } });
+    fireEvent.click(screen.getByTestId('validate-run'));
+
+    await waitFor(() => expect(mockValidate).toHaveBeenCalledWith('tab-1', 'pdfua-2-structural'));
   });
 
   test('pre-run disclaimer text is unchanged', () => {

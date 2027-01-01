@@ -847,14 +847,19 @@ type StructureReport struct {
 	Counts            StructureCounts    `json:"counts"`
 
 	// Each holds the problem that left part of the document unread, or "".
-	pagesIncomplete      string // pages the page-tree walk did not list
-	rootNotDict          string // /StructTreeRoot is not a dictionary
-	rootReadFailed       string // the root's read failed part way
-	parentTreeIncomplete string // ParentTree entries that were not read
+	pagesIncomplete      string            // pages the page-tree walk did not list
+	unreadPages          []*PageIndexEntry // page-tree nodes that exist but cannot be read
+	rootNotDict          string            // /StructTreeRoot is not a dictionary
+	rootReadFailed       string            // the root's read failed part way
+	parentTreeIncomplete string            // ParentTree entries that were not read
 
 	// roleMapNotName maps each printed /RoleMap key whose value is not a name
 	// to that value's kind ("a string", "an integer", ...).
 	roleMapNotName map[string]string
+
+	// Set only when the walk reads namespaces.
+	namespacesErr string    // the read of /Namespaces failed
+	nsProblems    []ruleHit // findings on namespace dictionaries, in walk order
 }
 
 // RoleMapEntry is one /RoleMap mapping from a structure type to another.
@@ -881,6 +886,10 @@ type StructKid struct {
 	objNodeID      string      // kind "objr": tree node ID of /Obj; "" when /Obj is not a reference
 	link           string      // kind "objr": why /Obj's /StructParent does not lead back to owner; "" when it does or objErr is set
 	linkMissingKey bool        // kind "objr": /StructParent is not a key of the ParentTree as read
+
+	// Set on the kind "error" of a /K entry that could not be read: why, and
+	// the entry's reference and tree node ID ("" when it is direct).
+	readErr, readRef, readNodeID string
 }
 
 // StructElem is one structure element. Text fields are decoded text strings;
@@ -902,8 +911,19 @@ type StructElem struct {
 	Err           string       `json:"error,omitempty"`
 	sErr          string       // why /S is unusable; "" when S is set or /S was not read
 	readErr       string       // the guarded read of the element failed
+	kidsUnread    bool         // the read failed before all of /K was walked
+	roleReadErr   string       // why the /RoleMap entries the element's type needs could not be read; "" when the walk reads namespaces
 	roleErr       string       // why the /RoleMap walk of /S stopped (cycle, empty name); "" otherwise
-	roleNames     []string     // printed names of the /RoleMap walk that struct-type-standard reads (see keyRoleNames); nil when S is ""
+	roleNames     []string     // printed names of the /RoleMap walk that struct-type-standard reads (see roleWalk.keyNames); nil when S is ""
+
+	// Set only when the walk reads namespaces.
+	nsErr       string // why /NS is not a reference to a namespace dictionary; "" when it is, or is absent
+	nsRead      bool   // /NS was read, or is absent
+	nsReadErr   string // the guarded read of /NS or the type walk failed
+	nsTargetErr string // the first unusable /RoleMapNS target namespace in a direct namespace dictionary; "" when there is none
+	nsTypeErr   string // why the type is not standard in its namespace, as a clause after the element's name; "" when it is
+	nsWalked    bool   // nsTypeErr was decided
+	nsNeeded    string // without /NS, the PDF 2.0 type that /S is or maps to; "" when there is none or the type has a finding
 }
 
 // StructPage is one numbered page of a StructureReport: its ParentTree array

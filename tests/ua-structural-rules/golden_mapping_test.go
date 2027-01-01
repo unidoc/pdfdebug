@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// veraFailedRule is one failed ua1 rule of a reduced veraPDF golden.
+// veraFailedRule is one failed rule of a reduced veraPDF golden.
 type veraFailedRule struct {
 	Clause       string `json:"clause"`
 	TestNumber   int    `json:"testNumber"`
@@ -24,7 +24,7 @@ type veraLog struct {
 	Occurrences int    `json:"occurrences"`
 }
 
-// veraGolden is a committed testdata/verapdf-ua1/<fixture>.json file.
+// veraGolden is a committed testdata/verapdf-<flavour>/<fixture>.json file.
 type veraGolden struct {
 	VeraPDFVersion string           `json:"veraPDFVersion"`
 	Flavour        string           `json:"flavour"`
@@ -33,11 +33,12 @@ type veraGolden struct {
 	Logs           []veraLog        `json:"logs"`
 }
 
-// readGolden reads and decodes the golden of a fixture, rejecting unknown keys.
-func readGolden(t *testing.T, file string) veraGolden {
+// readGolden reads and decodes the golden of a fixture under a veraPDF
+// flavour, "ua1" or "ua2", rejecting unknown keys.
+func readGolden(t *testing.T, flavour, file string) veraGolden {
 	t.Helper()
 	name := strings.TrimSuffix(file, ".pdf") + ".json"
-	path := filepath.Join(projectRoot(t), "testdata", "verapdf-ua1", name)
+	path := filepath.Join(projectRoot(t), "testdata", "verapdf-"+flavour, name)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("veraPDF golden %s missing: %v", name, err)
@@ -53,8 +54,8 @@ func readGolden(t *testing.T, file string) veraGolden {
 	if err := dec.Decode(&g); err != nil {
 		t.Fatalf("golden %s does not decode: %v", name, err)
 	}
-	if g.VeraPDFVersion == "" || g.Flavour != "ua1" {
-		t.Errorf("golden %s version %q flavour %q, want a version and flavour ua1", name, g.VeraPDFVersion, g.Flavour)
+	if g.VeraPDFVersion == "" || g.Flavour != flavour {
+		t.Errorf("golden %s version %q flavour %q, want a version and flavour %s", name, g.VeraPDFVersion, g.Flavour, flavour)
 	}
 	if !slices.IsSortedFunc(g.FailedRules, func(a, b veraFailedRule) int {
 		if c := strings.Compare(a.Clause, b.Clause); c != 0 {
@@ -119,7 +120,7 @@ var veraSignalForFixture = map[string]string{
 }
 
 func TestVeraPDFGoldens_FaultSignalsMapToTheirRule(t *testing.T) {
-	clean := readGolden(t, "ua-structural-clean.pdf")
+	clean := readGolden(t, "ua1", "ua-structural-clean.pdf")
 	base := signals(clean)
 
 	cleanRes, _ := validateJSON(t, fixture(t, "ua-structural-clean.pdf"))
@@ -131,7 +132,7 @@ func TestVeraPDFGoldens_FaultSignalsMapToTheirRule(t *testing.T) {
 
 	for _, tc := range faultCases {
 		t.Run(tc.file, func(t *testing.T) {
-			g := readGolden(t, tc.file)
+			g := readGolden(t, "ua1", tc.file)
 			var added []string
 			for _, s := range signals(g) {
 				if !slices.Contains(base, s) {

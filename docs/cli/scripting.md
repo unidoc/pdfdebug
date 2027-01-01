@@ -33,14 +33,20 @@ The three command families use different contracts.
 - 1 - it found at least one error, or a rule whose severity is error could
   not be evaluated. Every `pdfa-1b` rule is an error rule. Under
   `pdfua-1-structural` the error rules are `mcid-in-parent-tree` (an MCID
-  that does not reach the ParentTree or cannot be read, or page content that
-  cannot be read or decoded, so its MCIDs were not checked),
-  `struct-elem-type` (a structure element without a usable `/S`),
+  that does not reach the ParentTree or cannot be read, or a page or page
+  content that cannot be read or decoded, so its MCIDs were not checked),
+  `struct-elem-type` (a structure element without a usable `/S`, or a `/K`
+  entry that cannot be read),
   `struct-type-standard` (an `/S` that `/RoleMap` does not take to a standard
-  structure type, a `/RoleMap` cycle, or a remapped standard type) and
+  structure type, a `/RoleMap` cycle, a remapped standard type, or a
+  `/RoleMap` entry that cannot be read) and
   `objr-struct-parent` (an OBJR whose object does not point back to its
   element through `/StructParent` and the ParentTree). Under
-  `pdfcpu` the error rule is `pdfcpu-validator` (pdfcpu rejects the file, or
+  `pdfua-2-structural` they are the same four, with `struct-type-standard`
+  judging `/S` in the namespace its element names: a type that reaches no
+  standard type through `/RoleMapNS` or `/RoleMap`, a standard type mapped to
+  one that is not, a circular mapping, a `/RoleMapNS` mapping to another type of
+  a namespace already passed, or a mapping of more than 1000 steps. Under `pdfcpu` the error rule is `pdfcpu-validator` (pdfcpu rejects the file, or
   the check could not run);
   `pdfcpu-notices` reports warnings. Under `syntax` the error rules are
   `object-unreadable` (an object pdfcpu cannot parse), `object-syntax` (an
@@ -54,15 +60,21 @@ The three command families use different contracts.
 - 2 - operational or usage error: a missing file, an unknown profile, an
   unknown flag, the wrong number of files, a flag after the file, a wrong
   password under any profile, or an encrypted file that does not open under
-  `pdfua-1-structural`, `pdfcpu` or `syntax`, or, under `pdfcpu` or `syntax`, a file that changed on
+  any profile but `pdfa-1b`, or, under `pdfcpu` or `syntax`, a file that changed on
   disk or was locked between the open and the check.
 
 The other `pdfua-1-structural` rules report warnings, which exit 0: the
 catalog rules (`marked`, `struct-tree-root`, `lang`) and the marked-content
 rules `marked-content-balance` (which also reports a page content stream that
-cannot be decoded), `mcid-unique` and `mcid-not-nested`. One of them that could
-not be evaluated reports an info problem and also exits 0. A job that should
-fail on those has to read `summary.warnings` and `summary.info` from `--json`.
+cannot be decoded), `mcid-unique` and `mcid-not-nested`. Under `pdfua-2-structural` the same rules
+and `struct-namespace` report warnings. `struct-namespace` covers an `/NS` that
+is not a reference to a namespace dictionary, elements without `/NS` whose type
+PDF 2.0 has too, a namespace dictionary with no `/NS` string or not listed in
+`/Namespaces`, a `/RoleMapNS` entry in use whose target namespace is not a
+reference to a dictionary, and an element whose namespaces cannot be read. A
+warning rule that could not be evaluated reports an info problem and also exits
+0. A job that should fail on those has to read `summary.warnings` and
+`summary.info` from `--json`.
 
 `diff`:
 

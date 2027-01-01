@@ -3,6 +3,7 @@ package pdfcore
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,7 +11,7 @@ import (
 	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
-// --- PDF/UA-1 structure report rule checks -----------------------------------
+// --- PDF/UA structure report rule checks -------------------------------------
 
 // buildValidateStructure builds the structure report for a validate run. Any
 // panic in the walk, a runtime.Error included, becomes the returned error, so
@@ -67,6 +68,16 @@ func pagesComplete(rep *StructureReport) error {
 	return nil
 }
 
+// unreadPageHits returns one finding per page-tree node that exists but cannot
+// be read, saying that what of its pages was not checked.
+func unreadPageHits(rep *StructureReport, what string) []ruleHit {
+	var hits []ruleHit
+	for _, row := range rep.unreadPages {
+		hits = append(hits, objHit(fmt.Sprintf("%d %d R", row.ObjNum, row.Gen), row.NodeID, fmt.Sprintf("page tree: %s; %s", asciiText(row.Err), what)))
+	}
+	return hits
+}
+
 // firstUndecodedStream returns the index of the page's first content stream
 // that failed to decode, or len(sp.Streams) when every stream decoded. The
 // scan stack is unknown from that stream on.
@@ -109,14 +120,15 @@ func mcidOccurrences(sp *StructPage) ([]int, map[int][]string) {
 // checkMarkedContentBalance flags, per page, unreadable page content, content
 // streams that fail to decode, EMC operators with no open sequence and
 // sequences still open at the end of the page's /Contents, which is read as
-// one stream (ISO 32000-1 14.6.1). From a stream that failed to decode on, the
-// scan stack is unknown, so later streams of that page are not judged for
-// balance and no open-at-end finding is made for it.
+// one stream (ISO 32000-1 and 32000-2 14.6.1). From a stream that failed to
+// decode on, the scan stack is unknown, so later streams of that page are not
+// judged for balance and no open-at-end finding is made for it. Page-tree nodes
+// that cannot be read come first.
 func checkMarkedContentBalance(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := pagesComplete(rep); err != nil {
 		return nil, err
 	}
-	var hits []ruleHit
+	hits := unreadPageHits(rep, "marked content below it not checked")
 	for _, sp := range rep.Pages {
 		if sp.Err != "" {
 			hits = append(hits, objHit(sp.Ref, sp.nodeID, fmt.Sprintf("page %d content could not be read (%s); marked content not checked", sp.PageNum, asciiText(sp.Err))))
@@ -140,7 +152,8 @@ func checkMarkedContentBalance(_ *DocumentState, rep *StructureReport) ([]ruleHi
 }
 
 // checkMCIDUnique flags, per page, every MCID that marks more than one BDC in
-// the page's content, listing every occurrence (ISO 32000-1 14.7.4.2).
+// the page's content, listing every occurrence (ISO 32000-1 14.7.4.2;
+// ISO 32000-2 14.7.5.2).
 func checkMCIDUnique(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := pagesComplete(rep); err != nil {
 		return nil, err
@@ -159,11 +172,11 @@ func checkMCIDUnique(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) 
 
 // checkMCIDInParentTree flags, per page, content MCIDs that do not reach a
 // structure element through the page's /StructParents and its ParentTree
-// array (ISO 32000-1 14.7.4.4), and content whose MCIDs could not be checked:
-// page content that could not be read, a content stream that failed to
-// decode, and every BDC whose MCID could not be read. Per page, the content
-// that could not be read comes first, then the MCIDs in content order, each
-// at its first occurrence. A page-wide cause (no /StructParents, a ParentTree
+// array (ISO 32000-1 14.7.4.4; ISO 32000-2 14.7.5.4), and content whose MCIDs
+// could not be checked: a page-tree node or page content that could not be read, a content stream
+// that failed to decode, and every BDC whose MCID could not be read. Per page,
+// the content that could not be read comes first, then the MCIDs in content
+// order, each at its first occurrence. A page-wide cause (no /StructParents, a ParentTree
 // entry that is missing or unreadable) is one finding naming every MCID of the
 // page in ascending order. A structure tree root whose read failed part way,
 // or ParentTree entries that were not read, leave the rule not evaluated.
@@ -177,7 +190,7 @@ func checkMCIDInParentTree(_ *DocumentState, rep *StructureReport) ([]ruleHit, e
 	if rep.parentTreeIncomplete != "" {
 		return nil, fmt.Errorf("the ParentTree could not be read in full, so its entries are unknown: %s", asciiText(rep.parentTreeIncomplete))
 	}
-	var hits []ruleHit
+	hits := unreadPageHits(rep, "MCIDs below it not checked against the ParentTree")
 	for _, sp := range rep.Pages {
 		if sp.Err != "" {
 			hits = append(hits, objHit(sp.Ref, sp.nodeID, fmt.Sprintf("page %d content could not be read (%s); its MCIDs were not checked against the ParentTree", sp.PageNum, asciiText(sp.Err))))
@@ -232,10 +245,10 @@ func checkMCIDInParentTree(_ *DocumentState, rep *StructureReport) ([]ruleHit, e
 }
 
 // checkMCIDNotNested flags every BDC carrying an MCID that opens inside
-// another open sequence carrying an MCID (ISO 32000-1 14.7.4.1). BMC and
-// MCID-less BDC sequences may wrap one. Rows in or after a page's first
-// content stream that failed to decode are not judged, since their enclosing
-// sequences are unknown.
+// another open sequence carrying an MCID (ISO 32000-1 14.7.4.1; ISO 32000-2
+// 14.7.5.1.1). BMC and MCID-less BDC sequences may wrap one. Rows in or after
+// a page's first content stream that failed to decode are not judged, since
+// their enclosing sequences are unknown.
 func checkMCIDNotNested(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := pagesComplete(rep); err != nil {
 		return nil, err
@@ -265,6 +278,27 @@ var standardStructTypes = map[string]bool{
 	"Link": true, "Annot": true, "Ruby": true, "RB": true, "RT": true, "RP": true,
 	"Warichu": true, "WT": true, "WP": true,
 	"Figure": true, "Formula": true, "Form": true,
+}
+
+// pdf2StructTypes is the set of standard structure types of the PDF 2.0
+// namespace (ISO 32000-2 14.8.4, Tables 364-375) except the numbered headings,
+// which isHeadingType matches.
+var pdf2StructTypes = map[string]bool{
+	"Document": true, "DocumentFragment": true,
+	"Part": true, "Sect": true, "Div": true, "Aside": true, "NonStruct": true,
+	"P": true, "H": true, "Title": true, "FENote": true, "Sub": true,
+	"Lbl": true, "Span": true, "Em": true, "Strong": true, "Link": true, "Annot": true, "Form": true,
+	"Ruby": true, "RB": true, "RT": true, "RP": true, "Warichu": true, "WT": true, "WP": true,
+	"L": true, "LI": true, "LBody": true,
+	"Table": true, "TR": true, "TH": true, "TD": true, "THead": true, "TBody": true, "TFoot": true,
+	"Caption": true, "Figure": true, "Formula": true, "Artifact": true,
+}
+
+// isHeadingType reports whether name is a numbered heading of the PDF 2.0
+// namespace: H and a decimal number of 1 or more with no leading zero.
+func isHeadingType(name string) bool {
+	digits, ok := strings.CutPrefix(name, "H")
+	return ok && digits != "" && digits[0] != '0' && strings.Trim(digits, "0123456789") == ""
 }
 
 // eachStructKid calls fn on every kid reached from kids, depth first, with
@@ -304,23 +338,36 @@ func rootUnreadable(rep *StructureReport) error {
 
 // checkStructElemType flags every structure element reached from
 // /StructTreeRoot /K whose /S is absent, empty or not a name (ISO 32000-1
-// 14.7.2), and every element whose read failed before its /S was read, as not
-// checked. A structure tree root that is not a dictionary or could not be read
-// leaves the rule not evaluated; an absent root, a dangling reference
-// included, is struct-tree-root's finding, not this rule's.
+// and 32000-2 14.7.2), and, as not checked, every element whose read failed
+// before its /S was read, every /K entry that could not be read and every
+// element whose /K was not walked in full. A structure tree root that is not a
+// dictionary or could not be read leaves the rule not evaluated; an absent
+// root, a dangling reference included, is struct-tree-root's finding, not this
+// rule's.
 func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := rootUnreadable(rep); err != nil {
 		return nil, err
 	}
 	var hits []ruleHit
 	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
+		if k.readErr != "" {
+			at := fmt.Sprintf("/K index %d of %s", k.index, holder)
+			if k.readRef != "" {
+				at = k.readRef + " at " + at
+			}
+			hits = append(hits, objHit(k.readRef, k.readNodeID, fmt.Sprintf("%s could not be read (%s); it and everything below it were not checked", at, asciiText(k.readErr))))
+			return
+		}
 		if k.Kind != "element" || k.Element == nil {
 			return
 		}
 		e := k.Element
+		if e.kidsUnread && (e.sErr != "" || e.S != "") {
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /K was not checked in full", elementName(k, holder), asciiText(e.readErr))))
+		}
 		switch {
 		case e.sErr != "":
-			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", elementName(k, holder), e.sErr)))
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", elementName(k, holder), asciiText(e.sErr))))
 		case e.S == "" && e.readErr != "":
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /S was not checked", elementName(k, holder), asciiText(e.readErr))))
 		}
@@ -334,8 +381,9 @@ func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, err
 // mapping to the empty name, a walk whose first standard type /RoleMap maps
 // further, and a walk that reaches no standard type (naming a /RoleMap entry
 // whose value is not a name when the walk ends there). At most one finding
-// per element, in that order. An element whose read failed before its role walk is reported
-// as not checked. Elements without a usable /S are struct-elem-type's. A
+// per element, in that order. An element whose read failed before its role walk,
+// or whose walk needs a /RoleMap entry that could not be read, is reported as
+// not checked. Elements without a usable /S are struct-elem-type's. A
 // structure tree root that is not a dictionary or could not be read leaves
 // the rule not evaluated.
 func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
@@ -350,6 +398,10 @@ func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit,
 		e := k.Element
 		if e.readErr != "" && len(e.roleNames) == 0 {
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its role mapping was not checked", elementName(k, holder), asciiText(e.readErr))))
+			return
+		}
+		if e.roleReadErr != "" {
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s: %s; its role mapping was not checked", elementName(k, holder), asciiText(e.roleReadErr))))
 			return
 		}
 		path := e.roleNames
@@ -379,11 +431,100 @@ func checkStructTypeStandard(_ *DocumentState, rep *StructureReport) ([]ruleHit,
 	return hits, nil
 }
 
+// checkNamespacedStructType flags every structure element whose type, a name
+// in the namespace its /NS names, is not standard there and does not reach a
+// standard type through /RoleMapNS and /RoleMap (ISO 32000-2 14.7.3, 14.8.6),
+// or whose mapping is circular, leads through /RoleMapNS to another type of a
+// namespace already met or is longer than maxRoleSteps. /RoleMap may map one
+// PDF 1.7 type to another. At most one finding per element. An element
+// whose read failed before that was decided is reported as not checked.
+// Elements without a usable /S are struct-elem-type's. A structure tree root
+// that is not a dictionary or could not be read leaves the rule not evaluated.
+func checkNamespacedStructType(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
+	if err := rootUnreadable(rep); err != nil {
+		return nil, err
+	}
+	var hits []ruleHit
+	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
+		if k.Kind != "element" || k.Element == nil || k.Element.S == "" {
+			return
+		}
+		e := k.Element
+		switch {
+		case e.nsReadErr != "":
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s: /NS or its role mapping could not be read (%s); its structure type was not checked", elementName(k, holder), asciiText(e.nsReadErr))))
+		case !e.nsWalked:
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its structure type was not checked", elementName(k, holder), asciiText(e.readErr))))
+		case e.nsTypeErr != "":
+			hits = append(hits, objHit(e.Ref, e.NodeID, elementName(k, holder)+" "+e.nsTypeErr))
+		}
+	})
+	return hits, nil
+}
+
+// checkStructNamespace flags every structure element whose /NS is not a
+// reference to a namespace dictionary, whose role mapping goes through a direct
+// namespace dictionary with an unusable target namespace, or whose /NS or role
+// mapping was not read in full, as not checked, then the namespace dictionaries
+// that elements name and that have no /NS string or are not in the root's
+// /Namespaces, and those with a /RoleMapNS entry an element reaches whose
+// target namespace is not a reference to a dictionary (ISO 32000-2 14.7.2,
+// 14.7.4.2, 14.8.6.2). Elements without /NS whose type is, or maps to, one that
+// PDF 2.0 has too (ISO 14289-2 8.2.4) give one finding together, on the first of
+// them. A structure tree root or /Namespaces that could not be
+// read leaves the rule not evaluated.
+func checkStructNamespace(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
+	if err := rootUnreadable(rep); err != nil {
+		return nil, err
+	}
+	if rep.namespacesErr != "" {
+		return nil, fmt.Errorf("the structure tree root's /Namespaces could not be read: %s", asciiText(rep.namespacesErr))
+	}
+	// Elements without the /NS they need: the first, and how many per type.
+	var first *StructElem
+	var firstName string
+	needed := map[string]int{}
+	var hits []ruleHit
+	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
+		if k.Kind != "element" || k.Element == nil {
+			return
+		}
+		e := k.Element
+		if e.nsNeeded != "" {
+			if first == nil {
+				first, firstName = e, elementName(k, holder)
+			}
+			needed[e.nsNeeded]++
+		}
+		if e.nsErr != "" {
+			hits = append(hits, objHit(e.Ref, e.NodeID, elementName(k, holder)+": "+e.nsErr))
+		}
+		if e.nsTargetErr != "" {
+			hits = append(hits, objHit(e.Ref, e.NodeID, elementName(k, holder)+": "+e.nsTargetErr))
+		}
+		switch {
+		case e.nsReadErr != "":
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s: /NS or its role mapping could not be read (%s); the namespaces it names were not all checked", elementName(k, holder), asciiText(e.nsReadErr))))
+		case !e.nsRead && e.readErr != "":
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /NS was not checked", elementName(k, holder), asciiText(e.readErr))))
+		}
+	})
+	if first != nil {
+		var types []string
+		for _, t := range slices.Sorted(maps.Keys(needed)) {
+			types = append(types, fmt.Sprintf("%s: %d", typeText(t), needed[t]))
+		}
+		hits = append(hits, objHit(first.Ref, first.NodeID, fmt.Sprintf("%s has no /NS, but its type is or maps to %s, which PDF 2.0 has too; without /NS only types unique to PDF 1.7 are allowed (all such elements, by type: %s)", firstName, typeText(first.nsNeeded), strings.Join(types, ", "))))
+	}
+	return append(hits, rep.nsProblems...), nil
+}
+
 // checkOBJRStructParent flags every OBJR in the structure tree whose object
 // does not link back to the element holding the OBJR: its /StructParent must
-// be a ParentTree key whose value is that element (ISO 32000-1 14.7.4.3,
-// 14.7.4.4). An OBJR with no usable /Obj, one held by the root and one held by
-// a direct element are reported too. A finding is on the OBJR's object when
+// be a ParentTree key whose value is that element (ISO 32000-1 14.7.4.3 and
+// 14.7.4.4; ISO 32000-2 14.7.5.3 and 14.7.5.4). An OBJR with no
+// usable /Obj, one held by the root and one held by a direct element are
+// reported too. A finding is on the OBJR's object when
 // /Obj names one, else on the holding element, or document-level when that
 // element is direct or the root. A structure tree root that is not a
 // dictionary or could not be read leaves the rule not evaluated. When the

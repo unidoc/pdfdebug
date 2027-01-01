@@ -18,7 +18,7 @@ const numberTreeWhere = "NT"
 func walkRawNumberTree(t *testing.T, objs ...rawObj) (map[int]pdfcpu_types.Object, []StructureProblem) {
 	t.Helper()
 	_, doc := openUnvalidated(t, numberTreePDF(objs...))
-	entries, problems, _ := walkNumberTree(doc.PDFContext, *pdfcpu_types.NewIndirectRef(10, 0), numberTreeWhere)
+	entries, problems, _ := walkNumberTree(doc.resolve, *pdfcpu_types.NewIndirectRef(10, 0), numberTreeWhere)
 	for _, p := range problems {
 		if !strings.Contains(p.Where, numberTreeWhere) {
 			t.Errorf("problem location %q does not carry the caller's prefix %q", p.Where, numberTreeWhere)
@@ -253,7 +253,7 @@ func TestWalkNumberTree_IncompleteNamesTheFirstNodeWithUnreadEntries(t *testing.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, doc := openUnvalidated(t, numberTreePDF(tc.objs...))
-			_, problems, incomplete := walkNumberTree(doc.PDFContext, *pdfcpu_types.NewIndirectRef(10, 0), numberTreeWhere)
+			_, problems, incomplete := walkNumberTree(doc.resolve, *pdfcpu_types.NewIndirectRef(10, 0), numberTreeWhere)
 			if incomplete != tc.want {
 				t.Errorf("incomplete = %q, want %q; problems:\n%s", incomplete, tc.want, problemsText(problems))
 			}

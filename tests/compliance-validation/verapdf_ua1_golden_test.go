@@ -1,10 +1,11 @@
 package compliance_validation_test
 
-// veraPDF PDF/UA-1 goldens of the ua-structural-*.pdf fixtures.
+// veraPDF goldens of the ua-structural-*.pdf (PDF/UA-1) and
+// ua2-structural-*.pdf (PDF/UA-2) fixtures.
 //
-// Opt-in: the test re-runs veraPDF --flavour ua1 --addlogs on each fixture and
-// compares the reduced report with the committed golden in
-// testdata/verapdf-ua1/: in full when the installed veraPDF is the golden's
+// Opt-in: the test re-runs veraPDF --addlogs with flavour ua1 or ua2 on each
+// fixture and compares the reduced report with the committed golden in
+// testdata/verapdf-ua1/ or testdata/verapdf-ua2/: in full when the installed veraPDF is the golden's
 // version, else only the verdict and the failed rules. With PDFDEBUG_WRITE_VERAPDF_GOLDENS=1 it rewrites
 // the goldens instead. It skips when veraPDF is absent, so CI never needs it;
 // the tests/ua-structural-rules suite reads the goldens without veraPDF.
@@ -41,7 +42,28 @@ var uaStructuralFixtures = []string{
 	"ua-structural-standard-remapped.pdf",
 }
 
-// veraUAFailedRule is one failed ua1 rule of a reduced report.
+// ua2StructuralFixtures are the fixtures with a committed veraPDF ua2 golden.
+var ua2StructuralFixtures = []string{
+	"ua2-structural-clean.pdf",
+	"ua2-structural-pdf2-types.pdf",
+	"ua2-structural-default-namespace.pdf",
+	"ua2-structural-namespace-chain.pdf",
+	"ua2-structural-standard-remapped.pdf",
+	"ua2-structural-mathml.pdf",
+	"ua2-structural-objr-linked.pdf",
+	"ua2-structural-unmapped-type.pdf",
+	"ua2-structural-type-of-other-namespace.pdf",
+	"ua2-structural-namespace-cycle.pdf",
+	"ua2-structural-same-namespace-mapping.pdf",
+	"ua2-structural-standard-to-custom.pdf",
+	"ua2-structural-namespace-not-listed.pdf",
+	"ua2-structural-empty-s.pdf",
+	"ua2-structural-orphan-mcid.pdf",
+	"ua2-structural-objr-no-struct-parent.pdf",
+	"ua2-structural-objr-wrong-element.pdf",
+}
+
+// veraUAFailedRule is one failed rule of a reduced report.
 type veraUAFailedRule struct {
 	Clause       string `json:"clause"`
 	TestNumber   int    `json:"testNumber"`
@@ -64,12 +86,12 @@ type veraUAGolden struct {
 	Logs           []veraUALog        `json:"logs"`
 }
 
-// veraUAReport runs veraPDF --flavour ua1 --format json --addlogs on path and
+// veraUAReport runs veraPDF --format json --addlogs with flavour on path and
 // reduces its report to the golden shape: failed rules sorted by clause and
 // test number, log messages sorted by level and message.
-func veraUAReport(t *testing.T, veraBin, path string) veraUAGolden {
+func veraUAReport(t *testing.T, veraBin, flavour, path string) veraUAGolden {
 	t.Helper()
-	out, _ := exec.Command(veraBin, "--flavour", "ua1", "--format", "json", "--addlogs", path).Output()
+	out, _ := exec.Command(veraBin, "--flavour", flavour, "--format", "json", "--addlogs", path).Output()
 	var doc struct {
 		Report struct {
 			BuildInformation struct {
@@ -103,7 +125,7 @@ func veraUAReport(t *testing.T, veraBin, path string) veraUAGolden {
 	}
 	job := doc.Report.Jobs[0]
 	vr := job.ValidationResult[0]
-	g := veraUAGolden{Flavour: "ua1", Compliant: vr.Compliant, FailedRules: []veraUAFailedRule{}, Logs: []veraUALog{}}
+	g := veraUAGolden{Flavour: flavour, Compliant: vr.Compliant, FailedRules: []veraUAFailedRule{}, Logs: []veraUALog{}}
 	for _, rd := range doc.Report.BuildInformation.ReleaseDetails {
 		if rd.ID == "core" {
 			g.VeraPDFVersion = rd.Version
@@ -154,15 +176,27 @@ func asciiJSON(t *testing.T, v any) []byte {
 }
 
 func TestVeraPDFUA1Goldens_MatchVeraPDF(t *testing.T) {
+	matchVeraPDFGoldens(t, "ua1", uaStructuralFixtures)
+}
+
+func TestVeraPDFUA2Goldens_MatchVeraPDF(t *testing.T) {
+	matchVeraPDFGoldens(t, "ua2", ua2StructuralFixtures)
+}
+
+// matchVeraPDFGoldens compares the veraPDF report of every fixture under
+// flavour with its golden in testdata/verapdf-<flavour>/, or writes the goldens
+// when PDFDEBUG_WRITE_VERAPDF_GOLDENS is 1. It skips when veraPDF is absent.
+func matchVeraPDFGoldens(t *testing.T, flavour string, fixtures []string) {
+	t.Helper()
 	veraBin := veraPDFPath()
 	if veraBin == "" {
 		t.Skip("veraPDF not available (set VERAPDF=/path or install at the default path); golden comparison skipped")
 	}
 	write := os.Getenv("PDFDEBUG_WRITE_VERAPDF_GOLDENS") == "1"
-	goldenDir := filepath.Join(testdataDir(t), "verapdf-ua1")
-	for _, name := range uaStructuralFixtures {
+	goldenDir := filepath.Join(testdataDir(t), "verapdf-"+flavour)
+	for _, name := range fixtures {
 		t.Run(name, func(t *testing.T) {
-			report := veraUAReport(t, veraBin, filepath.Join(testdataDir(t), name))
+			report := veraUAReport(t, veraBin, flavour, filepath.Join(testdataDir(t), name))
 			got := asciiJSON(t, report)
 			goldenPath := filepath.Join(goldenDir, strings.TrimSuffix(name, ".pdf")+".json")
 			if write {
@@ -186,13 +220,13 @@ func TestVeraPDFUA1Goldens_MatchVeraPDF(t *testing.T) {
 				// Log text differs between releases; the verdict and the failed
 				// rules are what the rule mapping depends on.
 				if report.Compliant != g.Compliant || !reflect.DeepEqual(report.FailedRules, g.FailedRules) {
-					t.Errorf("veraPDF %s ua1 verdict on %s differs from the %s golden\ngot:  compliant=%v %+v\nwant: compliant=%v %+v",
-						report.VeraPDFVersion, name, g.VeraPDFVersion, report.Compliant, report.FailedRules, g.Compliant, g.FailedRules)
+					t.Errorf("veraPDF %s %s verdict on %s differs from the %s golden\ngot:  compliant=%v %+v\nwant: compliant=%v %+v",
+						report.VeraPDFVersion, flavour, name, g.VeraPDFVersion, report.Compliant, report.FailedRules, g.Compliant, g.FailedRules)
 				}
 				return
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("veraPDF ua1 report on %s differs from its golden\ngot:\n%s\nwant:\n%s", name, got, want)
+				t.Errorf("veraPDF %s report on %s differs from its golden\ngot:\n%s\nwant:\n%s", flavour, name, got, want)
 			}
 		})
 	}

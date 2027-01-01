@@ -30,7 +30,7 @@ func runValidate(args []string) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	addPasswordFlag(fs, args)
-	profileFlag := fs.String("profile", pdfcore.ProfilePDFA1B, "Rule profile: pdfa-1b (default), pdfua-1-structural, pdfcpu or syntax")
+	profileFlag := fs.String("profile", pdfcore.ProfilePDFA1B, "Rule profile: pdfa-1b (default), pdfua-1-structural, pdfua-2-structural, pdfcpu or syntax")
 	jsonFlag := fs.Bool("json", false, "Output structured JSON (default is human-readable plain text)")
 	prettyFlag := fs.Bool("pretty", false, "Indent JSON output (no effect on plain text)")
 	if err := fs.Parse(args); err != nil {

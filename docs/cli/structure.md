@@ -63,7 +63,8 @@ Prints the cross-reference table.
 Prints the tagged-PDF structure tree and, for each page, how its marked content
 lines up with the tree. It reports what is in the file; it does not judge it.
 
-The header gives the `/StructTreeRoot` reference, the ParentTree (or `absent`),
+The header gives the `/StructTreeRoot` reference, the ParentTree (`absent` when
+there is none, `not read` when the root could not be read),
 `/ParentTreeNextKey`, the catalog's `/MarkInfo /Marked` and `/Lang`, and the
 `/RoleMap`. A file with no structure tree prints
 `No structure tree (/StructTreeRoot absent)` and still gets the page section.
@@ -75,7 +76,10 @@ and `/E`. Text longer than 80 runes is cut and marked `[truncated: N of M]`, as
 in `dump tree`. Under each element are its kids: `MCID n`, `MCR MCID n page p`
 (with `stream N G R` when the content is in another stream), and `OBJR N G R`
 with the target's `/Type/Subtype`. Anything that cannot be read is an `error:`
-line in its place, and the walk carries on. An element, or an indirect `/K`
+line in its place, and the walk carries on; it says `could not be read` for an
+object that exists but cannot be parsed, and `does not resolve to an object` for
+a missing one. A `/RoleMap` cycle of more than 100 names is printed with the
+middle ones left out. An element, or an indirect `/K`
 array, reached a second time is listed once, with `already listed; not walked again` where it comes back, and a
 tree deeper than 256 levels says where it stops.
 

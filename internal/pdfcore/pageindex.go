@@ -48,6 +48,8 @@ type pageTree struct {
 	err         error
 	skipped     string
 	skippedRows int
+	// unread holds the error rows of nodes that exist but cannot be read.
+	unread []*PageIndexEntry
 }
 
 // pageTree returns the cached walk of d's page tree, building it on first
@@ -58,6 +60,7 @@ type pageTree struct {
 func (d *DocumentState) pageTree() (*pageTree, error) {
 	t, _ := d.pageIndex.get(func() (*pageTree, error) {
 		w := newPageWalker(d.PDFContext)
+		w.resolve = d.resolve
 		t := &pageTree{}
 		if err := safeCall(func() error {
 			w.walk()
@@ -65,7 +68,7 @@ func (d *DocumentState) pageTree() (*pageTree, error) {
 		}); err != nil {
 			t.err = wrapPDFError(err)
 		}
-		t.entries, t.leaves, t.skipped, t.skippedRows = w.entries, w.leaves, w.skipped, w.skippedRows
+		t.entries, t.leaves, t.skipped, t.skippedRows, t.unread = w.entries, w.leaves, w.skipped, w.skippedRows, w.unread
 		return t, nil
 	})
 	return t, t.err
@@ -161,8 +164,12 @@ type pageWalker struct {
 	depth int
 	// leaves holds every numbered page in document order.
 	leaves []*pageLeaf
+	// resolve resolves an object, with an error when it cannot be read.
+	resolve func(pdfcpu_types.Object) (pdfcpu_types.Object, error)
 	// skipped is the first error row of a subtree that was not walked.
 	skipped string
+	// unread holds the error rows of nodes that exist but cannot be read.
+	unread []*PageIndexEntry
 	// skippedRows counts the error rows of subtrees that were not walked.
 	skippedRows int
 }
@@ -181,6 +188,7 @@ type pageLeaf struct {
 
 func newPageWalker(ctx *pdfcpu_model.Context) *pageWalker {
 	return &pageWalker{
+		resolve:   func(o pdfcpu_types.Object) (pdfcpu_types.Object, error) { return ctx.Dereference(o) },
 		ctx:       ctx,
 		entries:   []*PageIndexEntry{},
 		onPath:    map[int]bool{},
@@ -208,7 +216,12 @@ func (w *pageWalker) walk() {
 	if r, ok := rootObj.(pdfcpu_types.IndirectRef); ok {
 		ref = &r
 	}
-	root, ok := derefIn(w.ctx, rootObj).(pdfcpu_types.Dict)
+	rootVal, err := w.resolve(rootObj)
+	if err != nil {
+		w.unreadNode(ref, "the page tree could not be read: "+err.Error())
+		return
+	}
+	root, ok := rootVal.(pdfcpu_types.Dict)
 	if !ok {
 		return
 	}
@@ -225,6 +238,15 @@ func (w *pageWalker) skip(ref *pdfcpu_types.IndirectRef, msg string) {
 	if w.skipped == "" {
 		w.skipped = msg
 	}
+}
+
+// unreadNode adds the error row of a node that exists but cannot be read,
+// counts it and records it in w.unread.
+func (w *pageWalker) unreadNode(ref *pdfcpu_types.IndirectRef, msg string) {
+	row := errorRow(ref, msg)
+	w.entries = append(w.entries, row)
+	w.skippedRows++
+	w.unread = append(w.unread, row)
 }
 
 // guard runs fn and, when pdfcpu panics inside it, reports the panic through
@@ -292,13 +314,18 @@ func (w *pageWalker) visitIntermediate(d pdfcpu_types.Dict, ref *pdfcpu_types.In
 		defer delete(w.onPath, num)
 	}
 
-	kids, ok := derefIn(w.ctx, kidsObj).(pdfcpu_types.Array)
+	kidsVal, err := w.resolve(kidsObj)
+	if err != nil {
+		w.unreadNode(ref, "/Kids could not be read: "+err.Error())
+		return
+	}
+	kids, ok := kidsVal.(pdfcpu_types.Array)
 	if !ok {
-		w.entries = append(w.entries, errorRow(ref, fmt.Sprintf("/Kids is not an array: %s", typeLabel(derefIn(w.ctx, kidsObj)))))
+		w.entries = append(w.entries, errorRow(ref, fmt.Sprintf("/Kids is not an array: %s", typeLabel(kidsVal))))
 		return
 	}
 
-	frame, _, _ := effectiveAttrs(w.ctx, d, ref, inherited)
+	frame, _, _ := effectiveAttrs(w.resolve, d, ref, inherited)
 	for i, kid := range kids {
 		guard(func() { w.visitKid(i, kid, frame) }, func(msg string) {
 			var kidRef *pdfcpu_types.IndirectRef
@@ -331,7 +358,11 @@ func (w *pageWalker) visitKid(index int, kid pdfcpu_types.Object, inherited page
 		w.entries = append(w.entries, errorRow(&ref, fmt.Sprintf("/Kids entry %d (%s) points at an ancestor: page tree cycle", index, ref.String())))
 		return
 	}
-	resolved := derefIn(w.ctx, ref)
+	resolved, err := w.resolve(ref)
+	if err != nil {
+		w.unreadNode(&ref, fmt.Sprintf("/Kids entry %d (%s) could not be read: %v", index, ref.String(), err))
+		return
+	}
 	if resolved == nil {
 		w.entries = append(w.entries, errorRow(&ref, fmt.Sprintf("/Kids entry %d (%s) is a dangling reference", index, ref.String())))
 		return
@@ -365,7 +396,7 @@ func (w *pageWalker) visitLeaf(d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRe
 
 // fillLeaf reads a page's attributes into its row e and its leaf.
 func (w *pageWalker) fillLeaf(d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRef, inherited pageAttrs, e *PageIndexEntry, leaf *pageLeaf) {
-	eff, inheritedBits, ownUnresolved := effectiveAttrs(w.ctx, d, ref, inherited)
+	eff, inheritedBits, ownUnresolved := effectiveAttrs(w.resolve, d, ref, inherited)
 	leaf.attrs = eff
 	e.Inherited = inheritedBits
 
@@ -458,13 +489,13 @@ func ownEntry(d pdfcpu_types.Dict, key string) pdfcpu_types.Object {
 // recorded in resourcesErr, which a nearer node's resolved /Resources clears.
 // bits reports which attributes came from an ancestor, and
 // ownUnresolved which of d's own entries resolved to nothing.
-func effectiveAttrs(ctx *pdfcpu_model.Context, d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRef, inherited pageAttrs) (eff pageAttrs, bits, ownUnresolved uint8) {
+func effectiveAttrs(resolve func(pdfcpu_types.Object) (pdfcpu_types.Object, error), d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRef, inherited pageAttrs) (eff pageAttrs, bits, ownUnresolved uint8) {
 	eff.unresolvedAt = inherited.unresolvedAt
 	eff.resourcesErr = inherited.resourcesErr
 	pick := func(i int, ancestor pdfcpu_types.Object) pdfcpu_types.Object {
 		a := inheritableAttrs[i]
 		if v := ownEntry(d, a.key); v != nil {
-			r, err := ctx.Dereference(v)
+			r, err := resolve(v)
 			if err == nil && r != nil {
 				eff.unresolvedAt[i] = ""
 				if i == attrResources {

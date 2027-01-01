@@ -1181,6 +1181,137 @@ func uaStructuralPDF(fault string) []byte {
 	return complAssemblePDF(objs, "/Info 9 0 R ")
 }
 
+// ua2StructuralPDF is uaStructuralPDF's one-page tagged document as PDF 2.0
+// for the pdfua-2-structural rules, with at most one fault: a %PDF-2.0 header,
+// a trailer /ID, an XMP packet with pdfuaid:part 2 and pdfuaid:rev 2024, and
+// the PDF 2.0 namespace dictionary 13 0 R in /Namespaces and as the /NS of the
+// Document element 10 and the P elements 11 and 12. Objects after 13 are the
+// variant's own; every namespace a variant uses is in /Namespaces unless said
+// otherwise. Without a fault: "", "pdf2-types" (Title, and H7 inside Aside),
+// "default-namespace" (BlockQuote holding /Custom, both without /NS, /RoleMap
+// maps /Custom to /P), "namespace-chain" (/Foo in namespace A to /Bar in
+// namespace B to PDF 2.0 /P), "standard-remapped" (/Div without /NS, /RoleMap
+// maps /Div to /Sect), "mathml" (Formula holding /math in the MathML
+// namespace), "objr-linked" (a Link annotation linked back to its element).
+// With a fault: "unmapped-type" (/Foo in A, which maps nothing),
+// "type-of-other-namespace" (/Title without /NS), "namespace-cycle" (A /Foo to
+// B /Bar to A /Foo), "same-namespace-mapping" (A /Foo to A /Bar to PDF 2.0
+// /P), "standard-to-custom" (/P without /NS, /RoleMap maps /P to /Foo),
+// "namespace-not-listed" (A /Foo to PDF 2.0 /P, A not in /Namespaces),
+// "empty-s", "orphan-mcid" (MCID 2 has no ParentTree slot),
+// "objr-no-struct-parent" (the annotation has no /StructParent) and
+// "objr-wrong-element" (the annotation's ParentTree key names the P 11 0 R).
+func ua2StructuralPDF(variant string) []byte {
+	const pdf2NS = "/NS 13 0 R "
+	second := "/P <</MCID 1>> BDC 0 100 m 100 0 l S EMC"
+	typ11, typ12 := "/S /P "+pdf2NS, "/S /P "+pdf2NS
+	parent12, kids12 := "10 0 R", "1"
+	roleMap, pageExtra := "", ""
+	nums, nextKey := "0 [11 0 R 12 0 R]", 1
+	docKids, namespaces := "11 0 R 12 0 R", "13 0 R"
+	var extra []string
+
+	namespace := func(uri, roleMapNS string) string {
+		if roleMapNS != "" {
+			roleMapNS = " /RoleMapNS << " + roleMapNS + " >>"
+		}
+		return "<< /Type /Namespace /NS (" + uri + ")" + roleMapNS + " >>"
+	}
+	const uriA, uriB = "http://example.com/a", "http://example.com/b"
+	// fooInA gives the second element /S /Foo in namespace A, object 14.
+	fooInA := func(roleMapNS string) {
+		typ12 = "/S /Foo /NS 14 0 R "
+		namespaces += " 14 0 R"
+		extra = append(extra, namespace(uriA, roleMapNS))
+	}
+
+	switch variant {
+	case "pdf2-types":
+		typ11 = "/S /Title " + pdf2NS
+		typ12 = "/S /H7 " + pdf2NS
+		docKids, parent12 = "11 0 R 14 0 R", "14 0 R"
+		extra = append(extra, "<< /Type /StructElem /S /Aside "+pdf2NS+"/P 10 0 R /K [12 0 R] >>")
+	case "default-namespace":
+		typ12 = "/S /Custom "
+		roleMap = "/RoleMap << /Custom /P >> "
+		docKids, parent12 = "11 0 R 14 0 R", "14 0 R"
+		extra = append(extra, "<< /Type /StructElem /S /BlockQuote /P 10 0 R /K [12 0 R] >>")
+	case "namespace-chain":
+		fooInA("/Foo [/Bar 15 0 R]")
+		namespaces += " 15 0 R"
+		extra = append(extra, namespace(uriB, "/Bar [/P 13 0 R]"))
+	case "standard-remapped":
+		roleMap = "/RoleMap << /Div /Sect >> "
+		docKids, parent12 = "11 0 R 14 0 R", "14 0 R"
+		extra = append(extra, "<< /Type /StructElem /S /Div /P 10 0 R /K [12 0 R] >>")
+	case "mathml":
+		typ12 = "/S /Formula /Alt (x) " + pdf2NS
+		kids12 = "[1 14 0 R]"
+		namespaces += " 15 0 R"
+		extra = append(extra,
+			"<< /Type /StructElem /S /math /NS 15 0 R /P 12 0 R >>",
+			namespace("http://www.w3.org/1998/Math/MathML", ""))
+	case "unmapped-type":
+		fooInA("")
+	case "type-of-other-namespace":
+		typ12 = "/S /Title "
+	case "namespace-cycle":
+		fooInA("/Foo [/Bar 15 0 R]")
+		namespaces += " 15 0 R"
+		extra = append(extra, namespace(uriB, "/Bar [/Foo 14 0 R]"))
+	case "same-namespace-mapping":
+		fooInA("/Foo [/Bar 14 0 R] /Bar [/P 13 0 R]")
+	case "standard-to-custom":
+		typ12 = "/S /P "
+		roleMap = "/RoleMap << /P /Foo >> "
+	case "namespace-not-listed":
+		fooInA("/Foo [/P 13 0 R]")
+		namespaces = "13 0 R"
+	case "empty-s":
+		typ12 = "/S / " + pdf2NS
+	case "orphan-mcid":
+		second += " /P <</MCID 2>> BDC 50 0 m 50 100 l S EMC"
+	case "objr-linked", "objr-no-struct-parent", "objr-wrong-element":
+		structParent, slot := "/StructParent 1 ", "15 0 R"
+		if variant == "objr-no-struct-parent" {
+			structParent = ""
+		}
+		if variant == "objr-wrong-element" {
+			slot = "11 0 R"
+		}
+		pageExtra = "/Annots [14 0 R] /Tabs /S "
+		nums += " 1 " + slot
+		nextKey = 2
+		docKids += " 15 0 R"
+		extra = append(extra,
+			"<< /Type /Annot /Subtype /Link /Rect [100 600 300 620] /Border [0 0 0] /Contents (Example link) /A << /S /URI /URI (https://example.com/) >> "+structParent+"/P 3 0 R >>",
+			"<< /Type /StructElem /S /Link "+pdf2NS+"/P 10 0 R /Pg 3 0 R /Alt (Example link) /K << /Type /OBJR /Obj 14 0 R >> >>")
+	}
+
+	xmp := strings.Replace(uaStructuralXMP, "<pdfuaid:part>1</pdfuaid:part>",
+		"<pdfuaid:part>2</pdfuaid:part>\n   <pdfuaid:rev>2024</pdfuaid:rev>", 1)
+	objs := []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en-US) /StructTreeRoot 5 0 R /ViewerPreferences << /DisplayDocTitle true >> /Metadata 4 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [6 0 R 7 0 R] /StructParents 0 " + pageExtra + "/Resources << >> >>\nendobj\n",
+		complStreamObj(4, "/Type /Metadata /Subtype /XML ", xmp),
+		fmt.Sprintf("5 0 obj\n<< /Type /StructTreeRoot /K 10 0 R /ParentTree 8 0 R /ParentTreeNextKey %d /Namespaces [%s] %s>>\nendobj\n", nextKey, namespaces, roleMap),
+		complStreamObj(6, "", "/P <</MCID 0>> BDC 0 0 m 100 100 l S EMC"),
+		complStreamObj(7, "", second),
+		"8 0 obj\n<< /Nums [" + nums + "] >>\nendobj\n",
+		"9 0 obj\n<< /Title (UA structural fixture) >>\nendobj\n",
+		"10 0 obj\n<< /Type /StructElem /S /Document " + pdf2NS + "/P 5 0 R /K [" + docKids + "] >>\nendobj\n",
+		"11 0 obj\n<< /Type /StructElem " + typ11 + "/P 10 0 R /Pg 3 0 R /K 0 >>\nendobj\n",
+		"12 0 obj\n<< /Type /StructElem " + typ12 + "/P " + parent12 + " /Pg 3 0 R /K " + kids12 + " >>\nendobj\n",
+		"13 0 obj\n" + namespace("http://iso.org/pdf2/ssn", "") + "\nendobj\n",
+	}
+	for i, body := range extra {
+		objs = append(objs, fmt.Sprintf("%d 0 obj\n%s\nendobj\n", 14+i, body))
+	}
+	pdf := complAssemblePDF(objs, "/Info 9 0 R /ID [<0123456789ABCDEF0123456789ABCDEF> <0123456789ABCDEF0123456789ABCDEF>] ")
+	return bytes.Replace(pdf, []byte("%PDF-1.4"), []byte("%PDF-2.0"), 1)
+}
+
 // pdfaCleanContent builds a minimal PDF/A-1b file that veraPDF --flavour 1b
 // passes: a PDF/A-identification XMP packet (pdfaid part 1 / conformance B), a
 // document /ID, no fonts, no device color, and a blank page. Provenance:
@@ -1888,6 +2019,23 @@ func TestGenerateFixtures(t *testing.T) {
 		{"ua-structural-rolemap-cycle.pdf", func() []byte { return uaStructuralPDF("rolemap-cycle") }},
 		{"ua-structural-rolemap-chain.pdf", func() []byte { return uaStructuralPDF("rolemap-chain") }},
 		{"ua-structural-standard-remapped.pdf", func() []byte { return uaStructuralPDF("standard-remapped") }},
+		{"ua2-structural-clean.pdf", func() []byte { return ua2StructuralPDF("") }},
+		{"ua2-structural-pdf2-types.pdf", func() []byte { return ua2StructuralPDF("pdf2-types") }},
+		{"ua2-structural-default-namespace.pdf", func() []byte { return ua2StructuralPDF("default-namespace") }},
+		{"ua2-structural-namespace-chain.pdf", func() []byte { return ua2StructuralPDF("namespace-chain") }},
+		{"ua2-structural-standard-remapped.pdf", func() []byte { return ua2StructuralPDF("standard-remapped") }},
+		{"ua2-structural-mathml.pdf", func() []byte { return ua2StructuralPDF("mathml") }},
+		{"ua2-structural-objr-linked.pdf", func() []byte { return ua2StructuralPDF("objr-linked") }},
+		{"ua2-structural-unmapped-type.pdf", func() []byte { return ua2StructuralPDF("unmapped-type") }},
+		{"ua2-structural-type-of-other-namespace.pdf", func() []byte { return ua2StructuralPDF("type-of-other-namespace") }},
+		{"ua2-structural-namespace-cycle.pdf", func() []byte { return ua2StructuralPDF("namespace-cycle") }},
+		{"ua2-structural-same-namespace-mapping.pdf", func() []byte { return ua2StructuralPDF("same-namespace-mapping") }},
+		{"ua2-structural-standard-to-custom.pdf", func() []byte { return ua2StructuralPDF("standard-to-custom") }},
+		{"ua2-structural-namespace-not-listed.pdf", func() []byte { return ua2StructuralPDF("namespace-not-listed") }},
+		{"ua2-structural-empty-s.pdf", func() []byte { return ua2StructuralPDF("empty-s") }},
+		{"ua2-structural-orphan-mcid.pdf", func() []byte { return ua2StructuralPDF("orphan-mcid") }},
+		{"ua2-structural-objr-no-struct-parent.pdf", func() []byte { return ua2StructuralPDF("objr-no-struct-parent") }},
+		{"ua2-structural-objr-wrong-element.pdf", func() []byte { return ua2StructuralPDF("objr-wrong-element") }},
 	}
 	for _, fx := range complFixtures {
 		t.Run(fx.name, func(t *testing.T) {

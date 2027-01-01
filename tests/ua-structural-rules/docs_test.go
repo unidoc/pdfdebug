@@ -53,7 +53,7 @@ func mustMention(t *testing.T, where, text string, phrases ...string) {
 // The exit-code lists name both role-mapping and OBJR link rules as error rules.
 func TestDocsNameRoleMapAndOBJRRulesAsErrors(t *testing.T) {
 	mustMention(t, "docs/cli/scripting.md", docText(t, "docs/cli/scripting.md"),
-		"`struct-type-standard` (an `/S` that `/RoleMap` does not take to a standard structure type, a `/RoleMap` cycle, or a remapped standard type)",
+		"`struct-type-standard` (an `/S` that `/RoleMap` does not take to a standard structure type, a `/RoleMap` cycle, a remapped standard type, or a `/RoleMap` entry that cannot be read)",
 		"`objr-struct-parent` (an OBJR whose object does not point back to its element through `/StructParent` and the ParentTree)",
 	)
 	mustMention(t, "docs/cli-usage.md", docText(t, "docs/cli-usage.md"),

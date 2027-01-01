@@ -308,6 +308,7 @@ type checksumFileOpts struct {
 	breakObjStm  bool   // flip the last byte of object stream 4's Adler-32 trailer
 	breakXRef    bool   // flip the last byte of cross-reference stream 5's Adler-32 trailer
 	breakFontStm bool   // flip the last byte of object stream 8's Adler-32 trailer
+	nullObj      bool   // add object 9, written as null
 	streamEOL    string // what follows each stream keyword; "\n" when empty
 }
 
@@ -363,7 +364,12 @@ func checksumFile(o checksumFileOpts) []byte {
 	head, data = objStm(7, []string{"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"})
 	rows[7] = row{2, 8, 0}
 	stream(8, fmt.Sprintf("/Type 6 0 R /N 1 /First %d", len(head)), data, o.breakFontStm)
-	const size = 9
+	size := 9
+	if o.nullObj {
+		rows[9] = row{1, len(out), 0}
+		out = append(out, "9 0 obj\nnull\nendobj\n"...)
+		size = 10
+	}
 
 	xrefOff := len(out)
 	rows[5] = row{1, xrefOff, 0}
@@ -374,6 +380,21 @@ func checksumFile(o checksumFileOpts) []byte {
 	}
 	stream(5, fmt.Sprintf("%s /Size %d /Root 1 0 R /W [1 3 1]", o.xrefType, size), deflate(raw), o.breakXRef)
 	return fmt.Appendf(out, "startxref\n%d\n%%%%EOF\n", xrefOff)
+}
+
+// A null object is not taken for a damaged one after a checksum repair, whose
+// reparse leaves the context without the file's bytes.
+func TestOpen_NullObjectAfterChecksumRepairIsNotUnreadable(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		ins, _ := openParsedFile(t, "checksum-null", checksumFile(checksumFileOpts{objStmType: "/Type /ObjStm", xrefType: "/Type /XRef", breakObjStm: broken, nullObj: true}))
+		doc, err := ins.GetDocument("checksum-null")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.unreadable) != 0 {
+			t.Errorf("broken checksum %v: unreadable objects %v, want none", broken, doc.unreadable)
+		}
+	}
 }
 
 // openChecksumFile opens pdf through Inspector.Open and checks that it has one

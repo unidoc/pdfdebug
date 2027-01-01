@@ -120,7 +120,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  0  ran successfully, no structural errors found (NOT a compliance/valid verdict)")
 	_, _ = fmt.Fprintln(w, "  1  ran successfully AND found >=1 structural error, or a gating rule could not be evaluated (the CI compliance-gate signal)")
 	_, _ = fmt.Fprintln(w, "  2  operational or usage error (missing/unreadable file, unknown profile, bad args, view failure)")
-	_, _ = fmt.Fprintln(w, "  valid profiles: pdfa-1b (default), pdfua-1-structural, pdfcpu, syntax")
+	_, _ = fmt.Fprintln(w, "  valid profiles: pdfa-1b (default), pdfua-1-structural, pdfua-2-structural, pdfcpu, syntax")
 	for _, line := range profileRuleLines() {
 		_, _ = fmt.Fprintln(w, line)
 	}
@@ -162,6 +162,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  pdfdebug dump signatures file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug validate file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug validate --profile pdfua-1-structural file.pdf")
+	_, _ = fmt.Fprintln(w, "  pdfdebug validate --profile pdfua-2-structural file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug validate --profile pdfcpu file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug validate --profile syntax file.pdf")
 	_, _ = fmt.Fprintln(w, "  pdfdebug diff old.pdf new.pdf")

@@ -180,7 +180,7 @@ func assertFindingMessage(t *testing.T, p Problem, prefix, reason, suffix string
 }
 
 func TestSyntaxProfile_IsListedAfterPdfcpu(t *testing.T) {
-	want := []string{ProfilePDFA1B, ProfilePDFUA1Structural, ProfilePdfcpu, "syntax"}
+	want := []string{ProfilePDFA1B, ProfilePDFUA1Structural, "pdfua-2-structural", ProfilePdfcpu, "syntax"}
 	if !slices.Equal(ValidProfiles, want) {
 		t.Errorf("ValidProfiles = %v, want %v", ValidProfiles, want)
 	}

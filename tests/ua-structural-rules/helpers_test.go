@@ -1,8 +1,8 @@
-// Acceptance harness for the PDF/UA-1 structural content rules of
-// `pdfdebug validate --profile pdfua-1-structural`.
+// Acceptance harness for the structural rules of `pdfdebug validate` under
+// --profile pdfua-1-structural and --profile pdfua-2-structural.
 //
 // Black-box: the CLI is built once and run as a subprocess over the committed
-// ua-structural-*.pdf fixtures in testdata/ and over documents written by the
+// ua-structural-*.pdf and ua2-structural-*.pdf fixtures in testdata/ and over documents written by the
 // test. Covers exit codes, the typed --json shape with per-rule IDs, untruncated
 // output and the mapping of each fixture to its committed veraPDF golden. Rule
 // edge cases live in the pdfcore unit tests.
@@ -173,7 +173,13 @@ type validationResult struct {
 // returns the parsed result and the exit code.
 func validateJSON(t *testing.T, path string) (validationResult, int) {
 	t.Helper()
-	stdout, stderr, code := runCLI(t, "validate", "--profile", uaProfile, "--json", path)
+	return validateProfileJSON(t, uaProfile, path)
+}
+
+// validateProfileJSON is validateJSON under the given profile.
+func validateProfileJSON(t *testing.T, profile, path string) (validationResult, int) {
+	t.Helper()
+	stdout, stderr, code := runCLI(t, "validate", "--profile", profile, "--json", path)
 	if code != 0 && code != 1 {
 		t.Fatalf("validate --json %s exit = %d, want 0 or 1\nstderr: %s", filepath.Base(path), code, stderr)
 	}

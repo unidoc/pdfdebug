@@ -1,0 +1,13 @@
+{
+  "veraPDFVersion": "1.30.2",
+  "flavour": "ua2",
+  "compliant": false,
+  "failedRules": [
+    {
+      "clause": "8.2.4",
+      "testNumber": 1,
+      "failedChecks": 1
+    }
+  ],
+  "logs": []
+}

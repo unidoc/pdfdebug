@@ -1,6 +1,7 @@
 package pdfcore
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"compress/flate"
@@ -85,6 +86,10 @@ type DocumentState struct {
 	// pre-parse stat at Open. Reads of the file after Open check their handle
 	// against it and refuse bytes from a file that changed.
 	fingerprint FileFingerprint
+
+	// unreadable says, by object number, why pdfcpu could not parse an object
+	// it holds as null. Read-only after Open.
+	unreadable map[int]error
 
 	// openWarning is the structural warning Open reported in
 	// DocumentInfo.Error, "" when none. Read-only after Open.
@@ -498,7 +503,7 @@ func tryCredentials(ctx context.Context, r io.ReadSeeker, attempts []credentials
 
 // reparse parses data, a corrected in-memory copy of the file, trying the
 // attempts in turn as tryCredentials does. The returned context's reader is
-// emptied, since it is not read after the parse, so the copy can be freed.
+// emptied, since the parse is over, so the copy can be freed.
 func reparse(ctx context.Context, data []byte, attempts []credentials) (*pdfcpu_model.Context, []int, int, error) {
 	pctx, checksumFailed, i, err := tryCredentials(ctx, bytes.NewReader(data), attempts)
 	if err == nil {
@@ -573,6 +578,186 @@ func parseFile(ctx context.Context, r io.ReadSeeker, readAll func() ([]byte, err
 	return pctx, repairs, attempts[i], nil
 }
 
+// errNotNull is why an object that pdfcpu reads as null, without an error, is
+// unreadable when it holds something else.
+var errNotNull = errors.New("it holds tokens that are not a PDF object")
+
+// unreadableObjects reads every in-use object that pdfcpu holds as null again
+// and returns why those that are not empty or written as null are: pdfcpu keeps
+// an object it cannot parse, or that starts with an unknown token, as null with
+// no error. Members of object streams whose parse fails are left out: resolving
+// them returns the error. The objects are read from file, the open file, each
+// offset once and all of them within syntaxReadBudget; an object left when that
+// is spent is unreadable with errSyntaxReadBudget.
+func unreadableObjects(pctx *pdfcpu_model.Context, file io.ReadSeeker) map[int]error {
+	xrt := pctx.XRefTable
+	budget := syntaxReadBudget(pctx)
+	rs := &budgetSeeker{rs: file, left: budget, limit: budget}
+	type member struct{ stream, index int }
+	type memberRead struct {
+		null bool
+		err  error // why the member is unreadable when it is not null
+	}
+	members := map[member]memberRead{}
+	offsets := map[int64]error{}
+	prevRS, mode := pctx.Read.RS, xrt.ValidationMode
+	pctx.Read.RS, xrt.ValidationMode = rs, pdfcpu_model.ValidationStrict
+	defer func() { pctx.Read.RS, xrt.ValidationMode = prevRS, mode }()
+	failed := map[int]error{}
+	for objNr, entry := range xrt.Table {
+		if objNr == 0 || entry == nil || entry.Free {
+			continue
+		}
+		_, unresolved := entry.Object.(pdfcpu_types.LazyObjectStreamObject)
+		if entry.Object != nil && !unresolved {
+			continue
+		}
+		if entry.ObjectStream != nil {
+			m := member{*entry.ObjectStream, derefInt(entry.ObjectStreamInd)}
+			read, seen := members[m]
+			if !seen {
+				if rs.left <= 0 {
+					if !unresolved {
+						failed[objNr] = errSyntaxReadBudget
+					}
+					continue
+				}
+				text, err := objectStreamMember(xrt, m.stream, m.index)
+				rs.left -= int64(len(text))
+				// A member with no text at all comes from a damaged index.
+				read.null = len(text) > 0 && isNullBody(bufio.NewReader(bytes.NewReader(text)), true)
+				if read.err = err; text != nil {
+					read.err = errNotNull
+				}
+				members[m] = read
+			}
+			switch {
+			case read.null:
+				// pdfcpu fails on a member that is empty but for comments.
+				entry.Object = nil
+			case read.err != nil && !unresolved:
+				failed[objNr] = read.err
+			}
+			continue
+		}
+		if entry.Offset == nil || *entry.Offset <= 0 {
+			continue
+		}
+		readAt := func(offset int64) (err error) {
+			if rs.left <= 0 {
+				return errSyntaxReadBudget
+			}
+			if _, err := rs.Seek(offset, io.SeekStart); err != nil {
+				return err
+			}
+			if isNullBody(bufio.NewReaderSize(rs, 256), false) {
+				return nil
+			}
+			if p := recoverAll(func() {
+				_, err = pdfcpu.ParseObject(context.Background(), pctx, offset, objNr, derefInt(entry.Generation))
+			}); p != nil {
+				return p
+			}
+			return cmp.Or(err, errNotNull)
+		}
+		err, seen := offsets[*entry.Offset]
+		if !seen {
+			err = readAt(*entry.Offset)
+			if rep := pctx.Read.RepairOffset; err != nil && rep > 0 {
+				err = readAt(*entry.Offset + rep)
+			}
+			offsets[*entry.Offset] = err
+		}
+		if err != nil {
+			failed[objNr] = err
+		}
+	}
+	return failed
+}
+
+// objectStreamMember returns the text of member i of the object stream with
+// object number stream; nil when the stream does not hold it. An
+// error means the stream does not decode or ends before the member.
+func objectStreamMember(xrt *pdfcpu_model.XRefTable, stream, i int) ([]byte, error) {
+	entry := xrt.Table[stream]
+	if entry == nil {
+		return nil, nil
+	}
+	osd, isStream := entry.Object.(pdfcpu_types.ObjectStreamDict)
+	if !isStream || i < 0 || i >= len(osd.ObjArray) {
+		return nil, nil
+	}
+	member, isMember := osd.ObjArray[i].(pdfcpu_types.LazyObjectStreamObject)
+	if !isMember {
+		return nil, nil
+	}
+	return member.GetData()
+}
+
+// isNullBody reports whether the object that starts at r is empty or the
+// keyword null, comments aside. Like pdfcpu it takes obj, null and endobj
+// written without white space between them. The body of an object-stream member
+// has no header and ends with the text.
+func isNullBody(r *bufio.Reader, member bool) bool {
+	if member {
+		tok := nextToken(r)
+		return tok == "" || tok == "null"
+	}
+	// The header: object number, generation, obj.
+	nextToken(r)
+	nextToken(r)
+	tok, ok := strings.CutPrefix(nextToken(r), "obj")
+	if !ok {
+		return false
+	}
+	if tok == "" {
+		tok = nextToken(r)
+	}
+	return tok == "null" || tok == "endobj" || tok == "nullendobj"
+}
+
+// nextToken returns the next run of regular characters in r, cut at 16 bytes,
+// or the next delimiter, with white space and comments skipped; "" at the end.
+func nextToken(r *bufio.Reader) string {
+	var tok []byte
+	for comment := false; ; {
+		c, err := r.ReadByte()
+		switch {
+		case err != nil:
+			return string(tok)
+		case comment:
+			comment = c != '\r' && c != '\n'
+		case strings.IndexByte("\x00\t\n\f\r ", c) >= 0:
+			if len(tok) > 0 {
+				return string(tok)
+			}
+		case strings.IndexByte("()<>[]{}/%", c) >= 0:
+			if len(tok) > 0 {
+				_ = r.UnreadByte()
+				return string(tok)
+			}
+			if c != '%' {
+				return string(c)
+			}
+			comment = true
+		default:
+			if tok = append(tok, c); len(tok) == 16 {
+				return string(tok)
+			}
+		}
+	}
+}
+
+// resolve resolves o in PDFContext, with an error when o names an object that
+// cannot be read. Callers hold pdfMu.
+func (d *DocumentState) resolve(o pdfcpu_types.Object) (pdfcpu_types.Object, error) {
+	v, err := d.PDFContext.Dereference(o)
+	if ref, ok := o.(pdfcpu_types.IndirectRef); ok && v == nil && err == nil {
+		err = d.unreadable[ref.ObjectNumber.Value()]
+	}
+	return v, err
+}
+
 // checksumRepair returns the repaired parse notice for a checksum correction,
 // naming objNr when it is above 0.
 func checksumRepair(objNr int, message string) pdfcpu_model.ValidationNotice {
@@ -629,12 +814,16 @@ func (ins *Inspector) open(tabID, filePath, password string, supplied bool) (*Do
 	// The file is parsed without pdfcpu's validator: the validator refuses
 	// files that parse and repairs objects in place, and the inspector shows
 	// the file as written. ReadContext reads every object into memory, object
-	// streams included, so the handle is not used after it returns.
+	// streams included, so the handle is not used once unreadableObjects is done.
 	var ctx *pdfcpu_model.Context
+	var unreadable map[int]error
 	var cred credentials
 	f, err := os.Open(filePath)
 	if err == nil {
 		ctx, _, cred, err = parseFile(context.Background(), f, func() ([]byte, error) { return os.ReadFile(filePath) }, passwordAttempts(password))
+		if err == nil {
+			unreadable = unreadableObjects(ctx, f)
+		}
 		_ = f.Close()
 	}
 	if err != nil {
@@ -700,6 +889,7 @@ func (ins *Inspector) open(tabID, filePath, password string, supplied bool) (*Do
 
 		fingerprint: fingerprint,
 		openWarning: warning,
+		unreadable:  unreadable,
 
 		streamCache: make(map[string]*ContentStreamData),
 

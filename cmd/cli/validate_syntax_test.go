@@ -13,10 +13,10 @@ const syntaxRuleList = "object-unreadable, object-syntax, object-header, object-
 // itself a structural subset of a standard.
 func TestProfileRuleLines_SyntaxLine(t *testing.T) {
 	lines := profileRuleLines()
-	if len(lines) != 4 {
-		t.Fatalf("profileRuleLines() = %d lines, want 4:\n%s", len(lines), strings.Join(lines, "\n"))
+	if len(lines) != 5 {
+		t.Fatalf("profileRuleLines() = %d lines, want 5:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
-	line := lines[3]
+	line := lines[4]
 	if want := "  syntax checks 5 rules: " + syntaxRuleList + " ("; !strings.HasPrefix(line, want) {
 		t.Errorf("syntax help line = %q, want it to start with %q", line, want)
 	}
@@ -38,18 +38,18 @@ func TestValidateSynopsisNamesTheSyntaxProfile(t *testing.T) {
 	if line := commandUsageLine(t, "validate"); !strings.Contains(line, "syntax") {
 		t.Errorf("validate usage line must name the syntax profile: %q", line)
 	}
-	if !strings.Contains(help, "valid profiles: pdfa-1b (default), pdfua-1-structural, pdfcpu, syntax") {
-		t.Errorf("--help must list the four valid profiles:\n%s", help)
+	if !strings.Contains(help, "valid profiles: pdfa-1b (default), pdfua-1-structural, pdfua-2-structural, pdfcpu, syntax") {
+		t.Errorf("--help must list the five valid profiles:\n%s", help)
 	}
 }
 
-func TestValidate_UnknownProfileListsTheFourProfiles(t *testing.T) {
+func TestValidate_UnknownProfileListsTheFiveProfiles(t *testing.T) {
 	_, stderr, code := runDispatch(t, "validate", "--profile", "bogus", testdataPath(t, "minimal.pdf"))
 	if code != 2 {
 		t.Errorf("exit = %d, want 2", code)
 	}
-	if !strings.Contains(stderr, "valid profiles: pdfa-1b, pdfua-1-structural, pdfcpu, syntax") {
-		t.Errorf("stderr must list the four valid profiles: %q", stderr)
+	if !strings.Contains(stderr, "valid profiles: pdfa-1b, pdfua-1-structural, pdfua-2-structural, pdfcpu, syntax") {
+		t.Errorf("stderr must list the five valid profiles: %q", stderr)
 	}
 }
 
