@@ -420,7 +420,7 @@ func syntaxReadBudget(pctx *pdfcpu_model.Context) int64 {
 // read with errSyntaxReadBudget, so entries that all point at one huge object
 // cannot make the walk read the file once per entry.
 type budgetSeeker struct {
-	rs    *busySeeker
+	rs    io.ReadSeeker
 	left  int64
 	limit int64
 	spent bool

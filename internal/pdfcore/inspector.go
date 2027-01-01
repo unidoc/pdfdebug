@@ -586,9 +586,16 @@ var errNotNull = errors.New("it holds tokens that are not a PDF object")
 // and returns why those that are not empty or written as null are: pdfcpu keeps
 // an object it cannot parse, or that starts with an unknown token, as null with
 // no error. Members of object streams whose parse fails are left out: resolving
-// them returns the error. The objects are read from rs, the open file.
-func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]error {
+// them returns the error. The objects are read from file, the open file, each
+// offset once and all of them within syntaxReadBudget; an object left when that
+// is spent is unreadable with errSyntaxReadBudget.
+func unreadableObjects(pctx *pdfcpu_model.Context, file io.ReadSeeker) map[int]error {
 	xrt := pctx.XRefTable
+	budget := syntaxReadBudget(pctx)
+	rs := &budgetSeeker{rs: file, left: budget, limit: budget}
+	type member struct{ stream, index int }
+	nullMembers := map[member]bool{}
+	offsets := map[int64]error{}
 	prevRS, mode := pctx.Read.RS, xrt.ValidationMode
 	pctx.Read.RS, xrt.ValidationMode = rs, pdfcpu_model.ValidationStrict
 	defer func() { pctx.Read.RS, xrt.ValidationMode = prevRS, mode }()
@@ -603,8 +610,15 @@ func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]err
 		}
 		if entry.ObjectStream != nil {
 			text, ok := objectStreamMember(xrt, entry)
-			// A member with no text at all comes from a damaged index.
-			switch null := ok && text != "" && isNullBody(bufio.NewReader(strings.NewReader(text)), true); {
+			m := member{*entry.ObjectStream, derefInt(entry.ObjectStreamInd)}
+			null, seen := nullMembers[m]
+			if !seen && ok && rs.left > 0 {
+				// A member with no text at all comes from a damaged index.
+				null = text != "" && isNullBody(bufio.NewReader(strings.NewReader(text)), true)
+				nullMembers[m] = null
+				rs.left -= int64(len(text))
+			}
+			switch {
 			case null:
 				// pdfcpu fails on a member that is empty but for comments.
 				entry.Object = nil
@@ -617,10 +631,13 @@ func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]err
 			continue
 		}
 		readAt := func(offset int64) (err error) {
+			if rs.left <= 0 {
+				return errSyntaxReadBudget
+			}
 			if _, err := rs.Seek(offset, io.SeekStart); err != nil {
 				return err
 			}
-			if isNullBody(bufio.NewReader(rs), false) {
+			if isNullBody(bufio.NewReaderSize(rs, 256), false) {
 				return nil
 			}
 			if p := recoverAll(func() {
@@ -630,9 +647,13 @@ func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]err
 			}
 			return cmp.Or(err, errNotNull)
 		}
-		err := readAt(*entry.Offset)
-		if rep := pctx.Read.RepairOffset; err != nil && rep > 0 {
-			err = readAt(*entry.Offset + rep)
+		err, seen := offsets[*entry.Offset]
+		if !seen {
+			err = readAt(*entry.Offset)
+			if rep := pctx.Read.RepairOffset; err != nil && rep > 0 {
+				err = readAt(*entry.Offset + rep)
+			}
+			offsets[*entry.Offset] = err
 		}
 		if err != nil {
 			failed[objNr] = err

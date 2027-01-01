@@ -6,12 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
+
+	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
 // Objects that exist but cannot be parsed: the PDF/UA profiles and the
@@ -444,6 +447,63 @@ func TestValidateUA_ObjectStreamMemberWithoutTextIsUnreadable(t *testing.T) {
 			t.Errorf("%s: finding %+v, want 10 0 R as unreadable", profile, p)
 		}
 	}
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	io.ReadSeeker
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.ReadSeeker.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// Entries that share one huge damaged object, or start at different offsets
+// inside it, do not make the second read cost its size for every entry.
+func TestUnreadableObjects_ReadsAreBounded(t *testing.T) {
+	const entries, size = 400, 1 << 20
+	run := func(t *testing.T, pdf []byte, offset func(i int) int) (map[int]error, int64, int64) {
+		t.Helper()
+		_, doc := openUnvalidated(t, rawPDF(rawObj{1, rawCatalog}, rawObj{2, "<< /Type /Pages /Kids [] /Count 0 >>"}))
+		pctx := doc.PDFContext
+		pctx.Read.FileSize = int64(len(pdf))
+		for i := range entries {
+			off, gen := int64(offset(i)), 0
+			pctx.Table[100+i] = &pdfcpu_model.XRefTableEntry{Offset: &off, Generation: &gen}
+		}
+		r := &countingReader{ReadSeeker: bytes.NewReader(pdf)}
+		failed := unreadableObjects(pctx, r)
+		if len(failed) != entries {
+			t.Errorf("%d entries unreadable, want all %d", len(failed), entries)
+		}
+		return failed, r.n, syntaxReadBudget(pctx)
+	}
+	t.Run("one offset", func(t *testing.T) {
+		pdf := []byte("%PDF-1.7\n100 0 obj\nendobjx" + strings.Repeat(" ", size) + "\nendobj\n")
+		if _, n, _ := run(t, pdf, func(int) int { return 9 }); n > 4*size {
+			t.Errorf("read %d bytes for one object of %d", n, size)
+		}
+	})
+	t.Run("offsets inside one comment", func(t *testing.T) {
+		const head = "100 0 obj %"
+		pdf := []byte("%PDF-1.7\n" + strings.Repeat(head, entries) + strings.Repeat("x", size) + "\nfoo\nendobj\n")
+		failed, n, budget := run(t, pdf, func(i int) int { return 9 + i*len(head) })
+		if n > 2*budget {
+			t.Errorf("read %d bytes, want the budget of %d to stop it", n, budget)
+		}
+		spent := 0
+		for _, err := range failed {
+			if errors.Is(err, errSyntaxReadBudget) {
+				spent++
+			}
+		}
+		if spent == 0 {
+			t.Error("no entry says the read budget was spent")
+		}
+	})
 }
 
 // uaRunFile validates pdf after opening it from disk.
