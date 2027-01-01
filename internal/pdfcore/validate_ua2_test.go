@@ -104,7 +104,7 @@ func TestProfileRules_PDFUA2RulesInOrder(t *testing.T) {
 		{"mcid-not-nested", "warning", "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.5.1.1"},
 		{"struct-elem-type", "error", "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.2"},
 		{"struct-type-standard", "error", "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.3, 14.7.4.2, 14.8.4, 14.8.6"},
-		{"struct-namespace", "warning", "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2"},
+		{"struct-namespace", "warning", "ISO 14289-2:2024, 6.2, 8.2.4; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2"},
 		{"objr-struct-parent", "error", "ISO 14289-2:2024, 6.2, 8.9.2.1; ISO 32000-2:2020, 14.7.5.3, 14.7.5.4"},
 	}
 	got := ProfileRules(ua2Profile)
@@ -170,7 +170,8 @@ func TestValidateUA2_MarkedContentRules(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res := ua2Run(t, tc.pdf)
-			ua2Expect(t, res, map[string]int{tc.rule: 1})
+			// The elements of the page have no /NS.
+			ua2Expect(t, res, map[string]int{tc.rule: 1, "struct-namespace": 1})
 			p := uaOnlyMessage(t, res, tc.rule)
 			if p.Severity != tc.severity || p.Profile != ua2Profile {
 				t.Errorf("problem %+v, want severity %s under %s", p, tc.severity, ua2Profile)
@@ -211,7 +212,7 @@ func TestValidateUA2_BrokenOBJRLinksAreErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			res := ua2Run(t, uaLinkPDF(tc.over))
-			ua2Expect(t, res, map[string]int{"objr-struct-parent": tc.want})
+			ua2Expect(t, res, map[string]int{"objr-struct-parent": tc.want, "struct-namespace": 1})
 			for _, p := range uaFindings(res, "objr-struct-parent") {
 				if p.Severity != "error" {
 					t.Errorf("finding %q severity %q, want error", p.Message, p.Severity)
@@ -246,7 +247,7 @@ func ua2Fixture(t *testing.T, name string) *ValidationResult {
 
 func TestValidateUA2_CleanFixturesHaveNoFinding(t *testing.T) {
 	for _, name := range []string{
-		"clean", "pdf2-types", "default-namespace", "namespace-chain", "standard-remapped", "mathml", "objr-linked",
+		"clean", "pdf2-types", "namespace-chain", "mathml", "objr-linked",
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := ua2Fixture(t, "ua2-structural-"+name+".pdf")
@@ -276,6 +277,10 @@ func TestValidateUA2_EachFaultFixtureTripsOneRule(t *testing.T) {
 			[]string{"structure element 12 0 R /S /P in the default namespace", "is a standard structure type that role mapping takes to /Foo in the default namespace, which is not one"}},
 		{"namespace-not-listed", "struct-namespace", "warning", "14 0 R",
 			[]string{"http://example.com/a", "/Namespaces"}},
+		{"default-namespace", "struct-namespace", "warning", "12 0 R",
+			[]string{"structure element 12 0 R has no /NS", "maps to /P,", "by type: /P: 1)"}},
+		{"standard-remapped", "struct-namespace", "warning", "14 0 R",
+			[]string{"structure element 14 0 R has no /NS", "maps to /Sect,", "by type: /Sect: 1)"}},
 		{"empty-s", "struct-elem-type", "error", "12 0 R",
 			[]string{"structure element 12 0 R has no usable /S"}},
 		{"orphan-mcid", "mcid-in-parent-tree", "error", "3 0 R",
@@ -341,9 +346,9 @@ func TestValidateUA2_PartlyReadParentTreeLeavesParentTreeRulesNotEvaluated(t *te
 	for _, id := range []string{"mcid-in-parent-tree", "objr-struct-parent"} {
 		ua2NotEvaluated(t, res, id, "the ParentTree could not be read in full")
 	}
-	for _, id := range []string{"struct-elem-type", "struct-type-standard", "struct-namespace"} {
-		if r := uaRuleOf(t, res, id); !r.Evaluated || r.Findings != 0 {
-			t.Errorf("rule %s = %+v, want evaluated with 0 findings", id, r)
+	for id, want := range map[string]int{"struct-elem-type": 0, "struct-type-standard": 0, "struct-namespace": 1} {
+		if r := uaRuleOf(t, res, id); !r.Evaluated || r.Findings != want {
+			t.Errorf("rule %s = %+v, want evaluated with %d findings", id, r, want)
 		}
 	}
 }

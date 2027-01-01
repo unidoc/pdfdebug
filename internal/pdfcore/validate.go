@@ -335,13 +335,13 @@ var ruleRegistry = []rule{
 	{
 		id: "struct-type-standard", profile: ProfilePDFUA2Structural, severity: "error",
 		specRef:        "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.3, 14.7.4.2, 14.8.4, 14.8.6",
-		checks:         "every structure element the walk reaches has an /S that is a standard structure type of its namespace (PDF 1.7, PDF 2.0 or MathML; PDF 1.7 when /NS is absent or does not lead to a dictionary) or that /RoleMapNS, and /RoleMap for a PDF 1.7 type, take to one; a mapping that returns to a type already met, a /RoleMapNS mapping to another type of a namespace already met and a mapping of more than 1000 steps are reported; /RoleMap may map one PDF 1.7 type to another; an element whose namespace or role mapping cannot be read is reported as not checked; a common type without /NS is accepted; mappings no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
+		checks:         "every structure element the walk reaches has an /S that is a standard structure type of its namespace (PDF 1.7, PDF 2.0 or MathML; PDF 1.7 when /NS is absent or does not lead to a dictionary) or that /RoleMapNS, and /RoleMap for a PDF 1.7 type, take to one; a mapping that returns to a type already met, a /RoleMapNS mapping to another type of a namespace already met and a mapping of more than 1000 steps are reported; /RoleMap may map one PDF 1.7 type to another; an element whose namespace or role mapping cannot be read is reported as not checked; a type without /NS that PDF 2.0 has too is left to struct-namespace; mappings no element reaches are not checked; an element without a usable /S is left to struct-elem-type",
 		checkStructure: checkNamespacedStructType,
 	},
 	{
 		id: "struct-namespace", profile: ProfilePDFUA2Structural, severity: "warning",
-		specRef:        "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2",
-		checks:         "every structure element's /NS, when present, is a reference to a namespace dictionary that has an /NS string and is listed in the structure tree root's /Namespaces (by object or by the same URI), and every /RoleMapNS array an element's role mapping reaches names its target namespace by a reference to a dictionary (in a direct namespace dictionary only the first such fault is reported, on the element); an element whose namespaces cannot be read is reported as not checked; namespaces no element names are not checked",
+		specRef:        "ISO 14289-2:2024, 6.2, 8.2.4; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2",
+		checks:         "every structure element's /NS, when present, is a reference to a namespace dictionary that has an /NS string and is listed in the structure tree root's /Namespaces (by object or by the same URI), and every /RoleMapNS array an element's role mapping reaches names its target namespace by a reference to a dictionary (in a direct namespace dictionary only the first such fault is reported, on the element); an element without /NS has a type that is, or maps to, one unique to PDF 1.7 (one finding for the whole document, on the first element that does not); an element whose namespaces cannot be read is reported as not checked; namespaces no element names are not checked",
 		checkStructure: checkStructNamespace,
 	},
 	{

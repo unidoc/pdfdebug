@@ -21,14 +21,14 @@ var ua2Rules = []struct{ id, severity, specRef string }{
 	{"mcid-not-nested", "warning", "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.5.1.1"},
 	{"struct-elem-type", "error", "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.2"},
 	{"struct-type-standard", "error", "ISO 14289-2:2024, 8.2.4; ISO 32000-2:2020, 14.7.3, 14.7.4.2, 14.8.4, 14.8.6"},
-	{"struct-namespace", "warning", "ISO 14289-2:2024, 6.2; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2"},
+	{"struct-namespace", "warning", "ISO 14289-2:2024, 6.2, 8.2.4; ISO 32000-2:2020, 14.7.2, 14.7.4.2, 14.8.6.2"},
 	{"objr-struct-parent", "error", "ISO 14289-2:2024, 6.2, 8.9.2.1; ISO 32000-2:2020, 14.7.5.3, 14.7.5.4"},
 }
 
 // ua2CleanFixtures are the ua2-structural fixtures without a fault.
 var ua2CleanFixtures = []string{
-	"ua2-structural-clean.pdf", "ua2-structural-pdf2-types.pdf", "ua2-structural-default-namespace.pdf",
-	"ua2-structural-namespace-chain.pdf", "ua2-structural-standard-remapped.pdf", "ua2-structural-mathml.pdf",
+	"ua2-structural-clean.pdf", "ua2-structural-pdf2-types.pdf",
+	"ua2-structural-namespace-chain.pdf", "ua2-structural-mathml.pdf",
 	"ua2-structural-objr-linked.pdf",
 }
 
@@ -44,6 +44,8 @@ var ua2FaultFixtures = []struct {
 	{"ua2-structural-same-namespace-mapping.pdf", "struct-type-standard", "12 0 R", "is role mapped to /Bar in the same namespace", "8.2.4-3"},
 	{"ua2-structural-standard-to-custom.pdf", "struct-type-standard", "12 0 R", "is a standard structure type that role mapping takes to /Foo", "8.2.4-4"},
 	{"ua2-structural-namespace-not-listed.pdf", "struct-namespace", "14 0 R", "http://example.com/a", noSignal},
+	{"ua2-structural-default-namespace.pdf", "struct-namespace", "12 0 R", "has no /NS", noSignal},
+	{"ua2-structural-standard-remapped.pdf", "struct-namespace", "14 0 R", "has no /NS", noSignal},
 	{"ua2-structural-empty-s.pdf", "struct-elem-type", "12 0 R", "has no usable /S", "8.2.4-1"},
 	{"ua2-structural-orphan-mcid.pdf", "mcid-in-parent-tree", "3 0 R", "page 1: MCID 2", "8.2.2-1"},
 	{"ua2-structural-objr-no-struct-parent.pdf", "objr-struct-parent", "14 0 R", "has no /StructParent", noSignal},
@@ -51,8 +53,9 @@ var ua2FaultFixtures = []struct {
 }
 
 // requireUA2Rules checks that r lists every rule of the profile in order, all
-// evaluated, with n findings on rule and none on the others.
-func requireUA2Rules(t *testing.T, r validationResult, rule string, n int) {
+// evaluated, with n findings on rule, one on each rule in also and none on the
+// others.
+func requireUA2Rules(t *testing.T, r validationResult, rule string, n int, also ...string) {
 	t.Helper()
 	if r.Profile != ua2Profile || len(r.Rules) != len(ua2Rules) {
 		t.Fatalf("result of %q lists %d rules, want %s with %d", r.Profile, len(r.Rules), ua2Profile, len(ua2Rules))
@@ -65,6 +68,8 @@ func requireUA2Rules(t *testing.T, r validationResult, rule string, n int) {
 		want := 0
 		if g.RuleID == rule {
 			want = n
+		} else if slices.Contains(also, g.RuleID) {
+			want = 1
 		}
 		if !g.Evaluated || g.Findings != want {
 			t.Errorf("rule %s = %+v, want evaluated with %d findings: %+v", g.RuleID, g, want, problemsOf(r, g.RuleID))
@@ -150,10 +155,11 @@ func TestValidateUA2_ContentWarningsExitZero(t *testing.T) {
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			r, code := validateProfileJSON(t, ua2Profile, fixture(t, tc.file))
-			if code != 0 || r.Summary != (summary{Warnings: 1}) {
-				t.Errorf("exit %d summary %+v, want 0 with 1 warning", code, r.Summary)
+			if code != 0 || r.Summary != (summary{Warnings: 2}) {
+				t.Errorf("exit %d summary %+v, want 0 with 2 warnings", code, r.Summary)
 			}
-			requireUA2Rules(t, r, tc.rule, 1)
+			// The elements of these files have no /NS.
+			requireUA2Rules(t, r, tc.rule, 1, "struct-namespace")
 		})
 	}
 }

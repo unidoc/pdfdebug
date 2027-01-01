@@ -68,8 +68,8 @@ catalog rules (`marked`, `struct-tree-root`, `lang`) and the marked-content
 rules `marked-content-balance` (which also reports a page content stream that
 cannot be decoded), `mcid-unique` and `mcid-not-nested`. Under `pdfua-2-structural` the same rules
 and `struct-namespace` report warnings. `struct-namespace` covers an `/NS` that
-is not a reference to a namespace dictionary (an element without `/NS` is
-accepted), a namespace dictionary with no `/NS` string or not listed in
+is not a reference to a namespace dictionary, elements without `/NS` whose type
+PDF 2.0 has too, a namespace dictionary with no `/NS` string or not listed in
 `/Namespaces`, a `/RoleMapNS` entry in use whose target namespace is not a
 reference to a dictionary, and an element whose namespaces cannot be read. A
 warning rule that could not be evaluated reports an info problem and also exits

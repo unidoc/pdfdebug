@@ -60,8 +60,31 @@ func TestValidateUA2_UnusableNSOnAnElementIsOneFinding(t *testing.T) {
 	}
 }
 
-func TestValidateUA2_AbsentOrNullNSIsNotAFinding(t *testing.T) {
-	ua2NamespaceFindings(t, ua2Tree{elems: []string{"/S /P", "/S /P /NS null", "/S /P /NS 20 0 R"}})
+// Without /NS an element's type has to be, or map to, one that only PDF 1.7
+// has. The elements that do not are one finding on the first of them.
+func TestValidateUA2_MissingNSIsOneFindingForTheTypesPDF2HasToo(t *testing.T) {
+	t.Run("common types", func(t *testing.T) {
+		p := ua2NamespaceFindings(t, ua2Tree{
+			roleMap: "/Custom /P /Div /Sect /Foo /Quote",
+			elems: []string{"/S /Quote", "/S /P", "/S /H1 /NS null", "/S /Custom", "/S /Div", "/S /Foo",
+				"/S /P /NS 20 0 R", "/S /P /NS 21 0 R"},
+		}, "12 0 R")[0]
+		for _, m := range []string{"structure element 12 0 R has no /NS", "maps to /P,", "(all such elements, by type: /H1: 1, /P: 2, /Sect: 1)"} {
+			if !strings.Contains(p.Message, m) {
+				t.Errorf("message %q does not contain %q", p.Message, m)
+			}
+		}
+	})
+	t.Run("types unique to PDF 1.7", func(t *testing.T) {
+		ua2NamespaceFindings(t, ua2Tree{roleMap: "/Custom /Note /P /Quote", elems: []string{"/S /BlockQuote", "/S /Custom", "/S /P"}})
+	})
+	t.Run("type with its own finding", func(t *testing.T) {
+		tree := ua2Tree{roleMap: "/P /Foo", elems: []string{"/S /P", "/S /Title"}}
+		ua2NamespaceFindings(t, tree)
+		if ps := ua2TypeFindings(t, tree); len(ps) != 2 {
+			t.Errorf("struct-type-standard findings = %+v, want 2", ps)
+		}
+	})
 }
 
 func TestValidateUA2_NamespaceWithoutAnNSStringIsOneFindingOnTheDictionary(t *testing.T) {
@@ -83,7 +106,7 @@ func TestValidateUA2_NamespaceWithoutAnNSStringIsOneFindingOnTheDictionary(t *te
 }
 
 func TestValidateUA2_NamespaceNotListedIsOneFindingPerDictionary(t *testing.T) {
-	elems := []string{"/S /Foo /NS 22 0 R", "/S /Foo /NS 22 0 R", "/S /Foo /NS 23 0 R", "/S /P"}
+	elems := []string{"/S /Foo /NS 22 0 R", "/S /Foo /NS 22 0 R", "/S /Foo /NS 23 0 R", "/S /Quote"}
 	maps := map[int]string{22: "/Foo [/P 20 0 R]", 23: "/Foo [/P 25 0 R]", 25: "/P [/P 20 0 R]"}
 	cases := []struct {
 		name, namespaces string
@@ -197,7 +220,7 @@ func TestValidateUA2_UnusableTargetInADirectNamespaceIsReportedOnTheElement(t *t
 	}
 }
 
-func TestValidateUA2_NoNamespacesInTheFileIsEvaluatedWithNoFinding(t *testing.T) {
+func TestValidateUA2_NoNamespacesInTheFileIsOneFinding(t *testing.T) {
 	res := ua2Run(t, uaRoleMapPDF("/Custom /P", "P", "Custom"))
-	ua2Expect(t, res, nil)
+	ua2Expect(t, res, map[string]int{"struct-namespace": 1})
 }

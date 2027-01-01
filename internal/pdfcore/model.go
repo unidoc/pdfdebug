@@ -923,6 +923,7 @@ type StructElem struct {
 	nsTargetErr string // the first unusable /RoleMapNS target namespace in a direct namespace dictionary; "" when there is none
 	nsTypeErr   string // why the type is not standard in its namespace, as a clause after the element's name; "" when it is
 	nsWalked    bool   // nsTypeErr was decided
+	nsNeeded    string // without /NS, the PDF 2.0 type that /S is or maps to; "" when there is none or the type has a finding
 }
 
 // StructPage is one numbered page of a StructureReport: its ParentTree array

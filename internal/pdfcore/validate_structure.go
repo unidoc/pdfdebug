@@ -3,6 +3,7 @@ package pdfcore
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -468,7 +469,9 @@ func checkNamespacedStructType(_ *DocumentState, rep *StructureReport) ([]ruleHi
 // that elements name and that have no /NS string or are not in the root's
 // /Namespaces, and those with a /RoleMapNS entry an element reaches whose
 // target namespace is not a reference to a dictionary (ISO 32000-2 14.7.2,
-// 14.7.4.2, 14.8.6.2). A structure tree root or /Namespaces that could not be
+// 14.7.4.2, 14.8.6.2). Elements without /NS whose type is, or maps to, one that
+// PDF 2.0 has too (ISO 14289-2 8.2.4) give one finding together, on the first of
+// them. A structure tree root or /Namespaces that could not be
 // read leaves the rule not evaluated.
 func checkStructNamespace(_ *DocumentState, rep *StructureReport) ([]ruleHit, error) {
 	if err := rootUnreadable(rep); err != nil {
@@ -477,12 +480,22 @@ func checkStructNamespace(_ *DocumentState, rep *StructureReport) ([]ruleHit, er
 	if rep.namespacesErr != "" {
 		return nil, fmt.Errorf("the structure tree root's /Namespaces could not be read: %s", asciiText(rep.namespacesErr))
 	}
+	// Elements without the /NS they need: the first, and how many per type.
+	var first *StructElem
+	var firstName string
+	needed := map[string]int{}
 	var hits []ruleHit
 	eachStructKid(rep.Elements, nil, "the structure tree root", func(k *StructKid, _ *StructElem, holder string) {
 		if k.Kind != "element" || k.Element == nil {
 			return
 		}
 		e := k.Element
+		if e.nsNeeded != "" {
+			if first == nil {
+				first, firstName = e, elementName(k, holder)
+			}
+			needed[e.nsNeeded]++
+		}
 		if e.nsErr != "" {
 			hits = append(hits, objHit(e.Ref, e.NodeID, elementName(k, holder)+": "+e.nsErr))
 		}
@@ -496,6 +509,13 @@ func checkStructNamespace(_ *DocumentState, rep *StructureReport) ([]ruleHit, er
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /NS was not checked", elementName(k, holder), asciiText(e.readErr))))
 		}
 	})
+	if first != nil {
+		var types []string
+		for _, t := range slices.Sorted(maps.Keys(needed)) {
+			types = append(types, fmt.Sprintf("%s: %d", typeText(t), needed[t]))
+		}
+		hits = append(hits, objHit(first.Ref, first.NodeID, fmt.Sprintf("%s has no /NS, but its type is or maps to %s, which PDF 2.0 has too; without /NS only types unique to PDF 1.7 are allowed (all such elements, by type: %s)", firstName, typeText(first.nsNeeded), strings.Join(types, ", "))))
+	}
 	return append(hits, rep.nsProblems...), nil
 }
 

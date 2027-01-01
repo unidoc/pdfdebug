@@ -370,6 +370,9 @@ func (w *structureWalker) readElementNamespace(d pdfcpu_types.Dict, e *StructEle
 	}
 	e.nsTypeErr = r.err
 	e.nsWalked = true
+	if ns == w.ns.def && e.nsErr == "" && r.err == "" && (pdf2StructTypes[r.standard] || isHeadingType(r.standard)) {
+		e.nsNeeded = r.standard
+	}
 }
 
 // checkNamespace records the problems of a namespace dictionary an element
@@ -396,6 +399,8 @@ func (w *structureWalker) namespaceProblem(ns *structNamespace, msg string) {
 type typeResult struct {
 	// err is what namespacedType returned.
 	err string
+	// standard is the last standard type the walk reached, "" for none.
+	standard string
 	// badTarget describes the first /RoleMapNS array of a direct namespace
 	// dictionary the walk met that does not name its target namespace by a
 	// reference to a dictionary.
@@ -482,7 +487,8 @@ func (w *structureWalker) roleStepOf(t structType) roleStep {
 // returns to a type already met, or that stays in or returns to a namespace
 // already met, which are faults too. Once a walk that began in /RoleMapNS has
 // a standard type, /RoleMap is not followed further. Unusable target namespaces
-// met on the way are recorded, those of direct dictionaries in r.
+// met on the way are recorded, those of direct dictionaries in r, as is the last
+// standard type reached.
 func (w *structureWalker) namespacedType(start structType, r *typeResult) string {
 	at := "/S " + start.text()
 	w.ns.walks++
@@ -492,6 +498,9 @@ func (w *structureWalker) namespacedType(start structType, r *typeResult) string
 	firstIn := map[int]structType{start.ns.id: start}
 	var sameNS, bad string
 	fromNS, standard := false, false
+	if cur.std {
+		r.standard = cur.name
+	}
 	for steps := 0; cur.name != ""; steps++ {
 		w.follow(cur)
 		st := &cur.step
@@ -514,7 +523,9 @@ func (w *structureWalker) namespacedType(start structType, r *typeResult) string
 			w.badTargetProblem(cur.structType, st.badTarget, r)
 		}
 		cur = cur.next
-		standard = standard || cur.std
+		if cur.std {
+			standard, r.standard = true, cur.name
+		}
 		if st.viaRoleMap && fromNS && standard {
 			break
 		}

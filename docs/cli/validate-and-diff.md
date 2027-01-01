@@ -50,10 +50,12 @@ type it already passed, a `/RoleMapNS` mapping to another type of a namespace it
 already passed, and a mapping of more than 1000 steps. Otherwise a standard type
 mapped to another standard type is accepted, unlike under `pdfua-1-structural`:
 one of another namespace through `/RoleMapNS`, or one PDF 1.7 type to another
-through `/RoleMap`. A common type such as `P` without `/NS` is accepted too.
+through `/RoleMap`.
 
-One rule is new, `struct-namespace`, a warning: an `/NS` that is not a reference
-to a namespace dictionary, a namespace dictionary with no `/NS` string or not
+One rule is new, `struct-namespace`, a warning: elements without `/NS` whose type
+is, or maps to, one that PDF 2.0 has too, such as `P` (one finding for the whole
+file, on the first of them, with the count per type), an `/NS` that is not a
+reference to a namespace dictionary, a namespace dictionary with no `/NS` string or not
 listed in the structure tree root's `/Namespaces`, and a `/RoleMapNS` entry in
 use whose target namespace is not a reference to a dictionary. When that entry is
 in a direct namespace dictionary the finding is on the element, for the first
@@ -70,6 +72,9 @@ evaluated. A page that cannot be read is a `mcid-in-parent-tree` error and a
 reference to an object that is not in the file, or that is written as null,
 counts as null: a `/K` entry of that kind is not reported here, as in veraPDF,
 and `dump structure` lists it.
+
+PDF/UA-2 lets an element without `/NS` have only the types unique to PDF 1.7.
+veraPDF does not check that, so expect this warning on files that pass there.
 
 The profile does not
 check that the root's only child is a PDF 2.0 `Document`, which types may

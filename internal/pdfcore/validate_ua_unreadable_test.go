@@ -99,7 +99,11 @@ func TestValidateUA2_UnreadableKidsAreReported(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pdf := uaTreePDF("<< /Type /StructTreeRoot "+tc.root+" >>", append(tc.objs, rawObj{30, "<< >>"})...)
 			res := ua2DamagedRun(t, pdf, 30, tc.panics)
-			ua2Expect(t, res, map[string]int{"struct-elem-type": 1})
+			want := map[string]int{"struct-elem-type": 1}
+			if tc.objs != nil {
+				want["struct-namespace"] = 1 // /Document has no /NS
+			}
+			ua2Expect(t, res, want)
 			ua2RequireNotChecked(t, uaOnlyMessage(t, res, "struct-elem-type"), tc.ref)
 		})
 	}
@@ -281,12 +285,12 @@ func uaDamageObjects() []rawObj {
 		{1, "<< /Type /Catalog /Pages 2 0 R /MarkInfo 17 0 R /Lang 18 0 R /StructTreeRoot 5 0 R >>"},
 		{2, "<< /Type /Pages /Kids 21 0 R /Count 2 >>"},
 		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /StructParents 20 0 R /Contents 8 0 R /Resources 22 0 R >>"},
-		{5, "<< /Type /StructTreeRoot /RoleMap 7 0 R /ParentTree 9 0 R /K [10 0 R 11 0 R 12 0 R 26 0 R 90 0 R] >>"},
+		{5, "<< /Type /StructTreeRoot /Namespaces [32 0 R] /RoleMap 7 0 R /ParentTree 9 0 R /K [10 0 R 11 0 R 12 0 R 26 0 R 90 0 R] >>"},
 		{7, "<< /Custom 19 0 R >>"},
 		{8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)},
 		{9, "<< /Nums 27 0 R >>"},
-		{10, "<< /Type /StructElem /S /Custom /P 5 0 R >>"},
-		{11, "<< /Type /StructElem /S 14 0 R /P 5 0 R /Pg 3 0 R /K 15 0 R >>"},
+		{10, "<< /Type /StructElem /S /Custom /NS 32 0 R /P 5 0 R >>"},
+		{11, "<< /Type /StructElem /S 14 0 R /NS 32 0 R /P 5 0 R /Pg 3 0 R /K 15 0 R >>"},
 		{12, "null"},
 		{13, "[10 0 R 11 0 R]"},
 		{14, "/P"},
@@ -307,6 +311,7 @@ func uaDamageObjects() []rawObj {
 		{29, "true"},
 		{30, "<< /Type /Annot /StructParent 31 0 R >>"},
 		{31, "1"},
+		{32, "<< /Type /Namespace /NS (http://iso.org/pdf/ssn) >>"},
 	}
 }
 
