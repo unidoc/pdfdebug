@@ -594,9 +594,11 @@ func unreadableObjects(pctx *pdfcpu_model.Context, file io.ReadSeeker) map[int]e
 	budget := syntaxReadBudget(pctx)
 	rs := &budgetSeeker{rs: file, left: budget, limit: budget}
 	type member struct{ stream, index int }
-	type memberRead struct{ found, null bool }
+	type memberRead struct {
+		null bool
+		err  error // why the member is unreadable when it is not null
+	}
 	members := map[member]memberRead{}
-	undecodable := map[int]bool{} // object streams
 	offsets := map[int64]error{}
 	prevRS, mode := pctx.Read.RS, xrt.ValidationMode
 	pctx.Read.RS, xrt.ValidationMode = rs, pdfcpu_model.ValidationStrict
@@ -613,7 +615,7 @@ func unreadableObjects(pctx *pdfcpu_model.Context, file io.ReadSeeker) map[int]e
 		if entry.ObjectStream != nil {
 			m := member{*entry.ObjectStream, derefInt(entry.ObjectStreamInd)}
 			read, seen := members[m]
-			if !seen && !undecodable[m.stream] {
+			if !seen {
 				if rs.left <= 0 {
 					if !unresolved {
 						failed[objNr] = errSyntaxReadBudget
@@ -621,18 +623,20 @@ func unreadableObjects(pctx *pdfcpu_model.Context, file io.ReadSeeker) map[int]e
 					continue
 				}
 				text, err := objectStreamMember(xrt, m.stream, m.index)
-				undecodable[m.stream] = err != nil
 				rs.left -= int64(len(text))
 				// A member with no text at all comes from a damaged index.
-				read = memberRead{text != nil, len(text) > 0 && isNullBody(bufio.NewReader(bytes.NewReader(text)), true)}
+				read.null = len(text) > 0 && isNullBody(bufio.NewReader(bytes.NewReader(text)), true)
+				if read.err = err; text != nil {
+					read.err = errNotNull
+				}
 				members[m] = read
 			}
 			switch {
 			case read.null:
 				// pdfcpu fails on a member that is empty but for comments.
 				entry.Object = nil
-			case read.found && !unresolved:
-				failed[objNr] = errNotNull
+			case read.err != nil && !unresolved:
+				failed[objNr] = read.err
 			}
 			continue
 		}
@@ -673,7 +677,7 @@ func unreadableObjects(pctx *pdfcpu_model.Context, file io.ReadSeeker) map[int]e
 
 // objectStreamMember returns the text of member i of the object stream with
 // object number stream; nil when the stream does not hold it. An
-// error means the stream does not decode.
+// error means the stream does not decode or ends before the member.
 func objectStreamMember(xrt *pdfcpu_model.XRefTable, stream, i int) ([]byte, error) {
 	entry := xrt.Table[stream]
 	if entry == nil {

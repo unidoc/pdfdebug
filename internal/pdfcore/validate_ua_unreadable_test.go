@@ -460,6 +460,36 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// A member past the end of its object stream does not hide what the other
+// members of the stream hold, whichever is read first.
+func TestUnreadableObjects_MemberOutOfRangeLeavesTheOthersRead(t *testing.T) {
+	const text = "foo bar null % c"
+	for range 20 {
+		_, doc := openUnvalidated(t, rawPDF(rawObj{1, rawCatalog}, rawObj{2, "<< /Type /Pages /Kids [] /Count 0 >>"}))
+		pctx := doc.PDFContext
+		osd := pdfcpu_types.ObjectStreamDict{}
+		osd.Content = []byte(text)
+		for _, span := range [][2]int{{0, 8}, {8, 13}, {13, len(text)}, {900, 950}, {950, -1}} {
+			osd.ObjArray = append(osd.ObjArray, pdfcpu_types.NewLazyObjectStreamObject(&osd, span[0], span[1], nil))
+		}
+		stream := 50
+		pctx.Table[stream] = &pdfcpu_model.XRefTableEntry{Object: osd}
+		for i := range osd.ObjArray {
+			pctx.Table[100+i] = &pdfcpu_model.XRefTableEntry{ObjectStream: &stream, ObjectStreamInd: &i}
+		}
+		// pdfcpu leaves a member it could not decode unresolved.
+		pctx.Table[102].Object = osd.ObjArray[2]
+		pctx.Table[104].Object = osd.ObjArray[4]
+		failed := unreadableObjects(pctx, bytes.NewReader(nil))
+		if len(failed) != 2 || !errors.Is(failed[100], errNotNull) || failed[103] == nil {
+			t.Fatalf("unreadable = %v, want 100 for its tokens and 103 for its range", failed)
+		}
+		if pctx.Table[102].Object != nil || pctx.Table[104].Object == nil {
+			t.Fatalf("objects 102 and 104 = %v, %v, want null and still unresolved", pctx.Table[102].Object, pctx.Table[104].Object)
+		}
+	}
+}
+
 // Entries that share one huge damaged object, or start at different offsets
 // inside it, do not make the second read cost its size for every entry.
 func TestUnreadableObjects_ReadsAreBounded(t *testing.T) {
