@@ -325,7 +325,7 @@ func (w *pageWalker) visitIntermediate(d pdfcpu_types.Dict, ref *pdfcpu_types.In
 		return
 	}
 
-	frame, _, _ := effectiveAttrs(w.ctx, d, ref, inherited)
+	frame, _, _ := effectiveAttrs(w.resolve, d, ref, inherited)
 	for i, kid := range kids {
 		guard(func() { w.visitKid(i, kid, frame) }, func(msg string) {
 			var kidRef *pdfcpu_types.IndirectRef
@@ -396,7 +396,7 @@ func (w *pageWalker) visitLeaf(d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRe
 
 // fillLeaf reads a page's attributes into its row e and its leaf.
 func (w *pageWalker) fillLeaf(d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRef, inherited pageAttrs, e *PageIndexEntry, leaf *pageLeaf) {
-	eff, inheritedBits, ownUnresolved := effectiveAttrs(w.ctx, d, ref, inherited)
+	eff, inheritedBits, ownUnresolved := effectiveAttrs(w.resolve, d, ref, inherited)
 	leaf.attrs = eff
 	e.Inherited = inheritedBits
 
@@ -489,13 +489,13 @@ func ownEntry(d pdfcpu_types.Dict, key string) pdfcpu_types.Object {
 // recorded in resourcesErr, which a nearer node's resolved /Resources clears.
 // bits reports which attributes came from an ancestor, and
 // ownUnresolved which of d's own entries resolved to nothing.
-func effectiveAttrs(ctx *pdfcpu_model.Context, d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRef, inherited pageAttrs) (eff pageAttrs, bits, ownUnresolved uint8) {
+func effectiveAttrs(resolve func(pdfcpu_types.Object) (pdfcpu_types.Object, error), d pdfcpu_types.Dict, ref *pdfcpu_types.IndirectRef, inherited pageAttrs) (eff pageAttrs, bits, ownUnresolved uint8) {
 	eff.unresolvedAt = inherited.unresolvedAt
 	eff.resourcesErr = inherited.resourcesErr
 	pick := func(i int, ancestor pdfcpu_types.Object) pdfcpu_types.Object {
 		a := inheritableAttrs[i]
 		if v := ownEntry(d, a.key); v != nil {
-			r, err := ctx.Dereference(v)
+			r, err := resolve(v)
 			if err == nil && r != nil {
 				eff.unresolvedAt[i] = ""
 				if i == attrResources {

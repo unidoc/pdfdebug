@@ -1,6 +1,7 @@
 package pdfcore
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"compress/flate"
@@ -577,11 +578,15 @@ func parseFile(ctx context.Context, r io.ReadSeeker, readAll func() ([]byte, err
 	return pctx, repairs, attempts[i], nil
 }
 
-// unreadableObjects parses every in-use object that pdfcpu holds as null
-// again, with its strict parser, and returns why those that fail do. pdfcpu
-// keeps an object it cannot parse as null, like one written as null, with no
-// error. Members of object streams are left out: resolving them returns the
-// error. The objects are read from rs, the open file.
+// errNotNull is why an object that pdfcpu reads as null, without an error, is
+// unreadable when it holds something else.
+var errNotNull = errors.New("it holds tokens that are not a PDF object")
+
+// unreadableObjects reads every in-use object that pdfcpu holds as null again
+// and returns why those that are not empty or written as null are: pdfcpu keeps
+// an object it cannot parse, or that starts with an unknown token, as null with
+// no error. Members of object streams whose parse fails are left out: resolving
+// them returns the error. The objects are read from rs, the open file.
 func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]error {
 	xrt := pctx.XRefTable
 	prevRS, mode := pctx.Read.RS, xrt.ValidationMode
@@ -589,26 +594,125 @@ func unreadableObjects(pctx *pdfcpu_model.Context, rs io.ReadSeeker) map[int]err
 	defer func() { pctx.Read.RS, xrt.ValidationMode = prevRS, mode }()
 	failed := map[int]error{}
 	for objNr, entry := range xrt.Table {
-		if objNr == 0 || entry == nil || entry.Free || entry.Object != nil || entry.ObjectStream != nil || entry.Offset == nil || *entry.Offset <= 0 {
+		if objNr == 0 || entry == nil || entry.Free {
 			continue
 		}
-		parseAt := func(offset int64) (err error) {
+		_, unresolved := entry.Object.(pdfcpu_types.LazyObjectStreamObject)
+		if entry.Object != nil && !unresolved {
+			continue
+		}
+		if entry.ObjectStream != nil {
+			text, ok := objectStreamMember(xrt, entry)
+			// A member with no text at all comes from a damaged index.
+			switch null := ok && text != "" && isNullBody(bufio.NewReader(strings.NewReader(text)), true); {
+			case null:
+				// pdfcpu fails on a member that is empty but for comments.
+				entry.Object = nil
+			case ok && !unresolved:
+				failed[objNr] = errNotNull
+			}
+			continue
+		}
+		if entry.Offset == nil || *entry.Offset <= 0 {
+			continue
+		}
+		readAt := func(offset int64) (err error) {
+			if _, err := rs.Seek(offset, io.SeekStart); err != nil {
+				return err
+			}
+			if isNullBody(bufio.NewReader(rs), false) {
+				return nil
+			}
 			if p := recoverAll(func() {
 				_, err = pdfcpu.ParseObject(context.Background(), pctx, offset, objNr, derefInt(entry.Generation))
 			}); p != nil {
 				return p
 			}
-			return err
+			return cmp.Or(err, errNotNull)
 		}
-		err := parseAt(*entry.Offset)
+		err := readAt(*entry.Offset)
 		if rep := pctx.Read.RepairOffset; err != nil && rep > 0 {
-			err = parseAt(*entry.Offset + rep)
+			err = readAt(*entry.Offset + rep)
 		}
 		if err != nil {
 			failed[objNr] = err
 		}
 	}
 	return failed
+}
+
+// objectStreamMember returns the text of the object-stream member entry; ok is
+// false when its stream does not hold it.
+func objectStreamMember(xrt *pdfcpu_model.XRefTable, entry *pdfcpu_model.XRefTableEntry) (text string, ok bool) {
+	stream := xrt.Table[*entry.ObjectStream]
+	if stream == nil {
+		return "", false
+	}
+	osd, isStream := stream.Object.(pdfcpu_types.ObjectStreamDict)
+	i := derefInt(entry.ObjectStreamInd)
+	if !isStream || i < 0 || i >= len(osd.ObjArray) {
+		return "", false
+	}
+	member, isMember := osd.ObjArray[i].(pdfcpu_types.LazyObjectStreamObject)
+	if !isMember {
+		return "", false
+	}
+	data, err := member.GetData()
+	return string(data), err == nil
+}
+
+// isNullBody reports whether the object that starts at r is empty or the
+// keyword null, comments aside. Like pdfcpu it takes obj, null and endobj
+// written without white space between them. The body of an object-stream member
+// has no header and ends with the text.
+func isNullBody(r *bufio.Reader, member bool) bool {
+	if member {
+		tok := nextToken(r)
+		return tok == "" || tok == "null"
+	}
+	// The header: object number, generation, obj.
+	nextToken(r)
+	nextToken(r)
+	tok, ok := strings.CutPrefix(nextToken(r), "obj")
+	if !ok {
+		return false
+	}
+	if tok == "" {
+		tok = nextToken(r)
+	}
+	return tok == "null" || tok == "endobj" || tok == "nullendobj"
+}
+
+// nextToken returns the next run of regular characters in r, cut at 16 bytes,
+// or the next delimiter, with white space and comments skipped; "" at the end.
+func nextToken(r *bufio.Reader) string {
+	var tok []byte
+	for comment := false; ; {
+		c, err := r.ReadByte()
+		switch {
+		case err != nil:
+			return string(tok)
+		case comment:
+			comment = c != '\r' && c != '\n'
+		case strings.IndexByte("\x00\t\n\f\r ", c) >= 0:
+			if len(tok) > 0 {
+				return string(tok)
+			}
+		case strings.IndexByte("()<>[]{}/%", c) >= 0:
+			if len(tok) > 0 {
+				_ = r.UnreadByte()
+				return string(tok)
+			}
+			if c != '%' {
+				return string(c)
+			}
+			comment = true
+		default:
+			if tok = append(tok, c); len(tok) == 16 {
+				return string(tok)
+			}
+		}
+	}
 }
 
 // resolve resolves o in PDFContext, with an error when o names an object that

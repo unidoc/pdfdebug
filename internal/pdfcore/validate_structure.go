@@ -366,7 +366,7 @@ func checkStructElemType(_ *DocumentState, rep *StructureReport) ([]ruleHit, err
 		}
 		switch {
 		case e.sErr != "":
-			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", elementName(k, holder), e.sErr)))
+			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s has no usable /S (%s)", elementName(k, holder), asciiText(e.sErr))))
 		case e.S == "" && e.readErr != "":
 			hits = append(hits, objHit(e.Ref, e.NodeID, fmt.Sprintf("%s could not be read (%s); its /S was not checked", elementName(k, holder), asciiText(e.readErr))))
 		}

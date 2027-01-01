@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
@@ -14,7 +13,7 @@ const maxNumberTreeDepth = 64
 
 // numberTreeWalker carries the state of one number-tree walk.
 type numberTreeWalker struct {
-	ctx      *pdfcpu_model.Context
+	resolve  func(pdfcpu_types.Object) (pdfcpu_types.Object, error)
 	where    string
 	entries  map[int]pdfcpu_types.Object
 	keyNode  map[int]string // key -> label of the node that first held it
@@ -33,10 +32,11 @@ type numberTreeWalker struct {
 // within one leaf, a
 // duplicate key (the first value is kept), a node reached twice, and a node
 // deeper than maxNumberTreeDepth. where prefixes every problem location.
+// resolve resolves an object, with an error when it cannot be read.
 // Callers hold pdfMu.
-func walkNumberTree(ctx *pdfcpu_model.Context, root pdfcpu_types.Object, where string) (entries map[int]pdfcpu_types.Object, problems []StructureProblem, incomplete string) {
+func walkNumberTree(resolve func(pdfcpu_types.Object) (pdfcpu_types.Object, error), root pdfcpu_types.Object, where string) (entries map[int]pdfcpu_types.Object, problems []StructureProblem, incomplete string) {
 	w := &numberTreeWalker{
-		ctx:     ctx,
+		resolve: resolve,
 		where:   where,
 		entries: map[int]pdfcpu_types.Object{},
 		keyNode: map[int]string{},
@@ -68,6 +68,27 @@ func (w *numberTreeWalker) lost(label, msg string) {
 	}
 }
 
+// deref resolves o, returning nil for an object that cannot be read.
+func (w *numberTreeWalker) deref(o pdfcpu_types.Object) pdfcpu_types.Object {
+	v, _ := w.resolve(o)
+	return v
+}
+
+// notA says, as a clause that follows its name, why o is not want.
+func (w *numberTreeWalker) notA(o pdfcpu_types.Object, want string) string {
+	return notA(w.resolve, o, want)
+}
+
+// notA says, as a clause that follows its name, why o is not want: resolve
+// cannot read it, or it is something else.
+func notA(resolve func(pdfcpu_types.Object) (pdfcpu_types.Object, error), o pdfcpu_types.Object, want string) string {
+	v, err := resolve(o)
+	if err != nil {
+		return "could not be read: " + err.Error()
+	}
+	return fmt.Sprintf("is %s, not %s", objKind(v), want)
+}
+
 // visit reads one node and its descendants.
 func (w *numberTreeWalker) visit(node pdfcpu_types.Object, isRoot bool, depth int) {
 	label := ntNodeLabel(node)
@@ -90,7 +111,11 @@ func (w *numberTreeWalker) visit(node pdfcpu_types.Object, isRoot bool, depth in
 
 // read classifies one node and walks its /Kids or /Nums.
 func (w *numberTreeWalker) read(node pdfcpu_types.Object, label string, isRoot bool, depth int) {
-	obj := derefIn(w.ctx, node)
+	obj, err := w.resolve(node)
+	if err != nil {
+		w.lost(label, "node could not be read: "+err.Error())
+		return
+	}
 	if obj == nil {
 		if _, ok := node.(pdfcpu_types.IndirectRef); ok {
 			w.lost(label, "node does not resolve to an object")
@@ -114,9 +139,9 @@ func (w *numberTreeWalker) read(node pdfcpu_types.Object, label string, isRoot b
 		return
 	}
 	if hasKids {
-		kids, ok := derefIn(w.ctx, kidsObj).(pdfcpu_types.Array)
+		kids, ok := w.deref(kidsObj).(pdfcpu_types.Array)
 		if !ok {
-			w.lost(label, fmt.Sprintf("/Kids is %s, not an array", objKind(derefIn(w.ctx, kidsObj))))
+			w.lost(label, "/Kids "+w.notA(kidsObj, "an array"))
 		} else {
 			for _, kid := range kids {
 				w.visit(kid, false, depth+1)
@@ -124,9 +149,9 @@ func (w *numberTreeWalker) read(node pdfcpu_types.Object, label string, isRoot b
 		}
 	}
 	if hasNums {
-		nums, ok := derefIn(w.ctx, numsObj).(pdfcpu_types.Array)
+		nums, ok := w.deref(numsObj).(pdfcpu_types.Array)
 		if !ok {
-			w.lost(label, fmt.Sprintf("/Nums is %s, not an array", objKind(derefIn(w.ctx, numsObj))))
+			w.lost(label, "/Nums "+w.notA(numsObj, "an array"))
 			return
 		}
 		w.readNums(nums, label, lo, hi, hasLimits)
@@ -145,13 +170,13 @@ func (w *numberTreeWalker) limits(d pdfcpu_types.Dict, label string, isRoot bool
 		w.problem(label, "non-root node has no /Limits")
 		return 0, 0, false
 	}
-	arr, isArr := derefIn(w.ctx, obj).(pdfcpu_types.Array)
+	arr, isArr := w.deref(obj).(pdfcpu_types.Array)
 	if !isArr || len(arr) != 2 {
 		w.problem(label, "/Limits is not an array of two integers")
 		return 0, 0, false
 	}
-	a, aOK := derefIn(w.ctx, arr[0]).(pdfcpu_types.Integer)
-	b, bOK := derefIn(w.ctx, arr[1]).(pdfcpu_types.Integer)
+	a, aOK := w.deref(arr[0]).(pdfcpu_types.Integer)
+	b, bOK := w.deref(arr[1]).(pdfcpu_types.Integer)
 	if !aOK || !bOK {
 		w.problem(label, "/Limits is not an array of two integers")
 		return 0, 0, false
@@ -170,10 +195,9 @@ func (w *numberTreeWalker) readNums(nums pdfcpu_types.Array, label string, lo, h
 	}
 	prev, havePrev := 0, false
 	for i := 0; i+1 < len(nums); i += 2 {
-		keyObj := derefIn(w.ctx, nums[i])
-		k, ok := keyObj.(pdfcpu_types.Integer)
+		k, ok := w.deref(nums[i]).(pdfcpu_types.Integer)
 		if !ok {
-			w.lost(label, fmt.Sprintf("/Nums entry %d: key is %s, not an integer", i, objKind(keyObj)))
+			w.lost(label, fmt.Sprintf("/Nums entry %d: key %s", i, w.notA(nums[i], "an integer")))
 			continue
 		}
 		key := int(k)

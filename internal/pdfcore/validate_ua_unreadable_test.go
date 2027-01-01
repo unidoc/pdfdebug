@@ -1,6 +1,8 @@
 package pdfcore
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -271,56 +273,171 @@ func TestGetStructure_UnreadableRootIsNamed(t *testing.T) {
 	}
 }
 
-// An ordinary object pdfcpu cannot parse is held as null with no error. It is
-// told from a missing object and from one written as null.
-func TestValidateUA_UnparsableOrdinaryObjects(t *testing.T) {
-	const damaged = "<< /T (abc >>"
-	objs := func(num int, body string) []byte {
-		content := "/P << /MCID 0 >> BDC EMC"
-		all := []rawObj{
-			{1, "<< /Type /Catalog /Pages 2 0 R /MarkInfo 17 0 R /Lang 18 0 R /StructTreeRoot 5 0 R >>"},
-			{2, "<< /Type /Pages /Kids [3 0 R 16 0 R] /Count 2 >>"},
-			{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /StructParents 0 /Contents 8 0 R >>"},
-			{5, "<< /Type /StructTreeRoot /RoleMap 7 0 R /ParentTree 9 0 R /K [10 0 R 11 0 R 12 0 R 90 0 R] >>"},
-			{7, "<< /Custom /P >>"},
-			{8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)},
-			{9, "<< /Nums [0 13 0 R] >>"},
-			{10, "<< /Type /StructElem /S /Custom /P 5 0 R >>"},
-			{11, "<< /Type /StructElem /S 14 0 R /P 5 0 R /K 15 0 R >>"},
-			{12, "null"},
-			{13, "[10 0 R]"},
-			{14, "/P"},
-			{15, "[0]"},
-			{16, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>"},
-			{17, "<< /Marked true >>"},
-			{18, "(en)"},
+// uaDamageObjects is a tagged file with no finding. Every object in
+// uaDamageRules matters to the rule named there.
+func uaDamageObjects() []rawObj {
+	content := "/P << /MCID 0 >> BDC EMC /P /M0 BDC EMC"
+	return []rawObj{
+		{1, "<< /Type /Catalog /Pages 2 0 R /MarkInfo 17 0 R /Lang 18 0 R /StructTreeRoot 5 0 R >>"},
+		{2, "<< /Type /Pages /Kids 21 0 R /Count 2 >>"},
+		{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /StructParents 20 0 R /Contents 8 0 R /Resources 22 0 R >>"},
+		{5, "<< /Type /StructTreeRoot /RoleMap 7 0 R /ParentTree 9 0 R /K [10 0 R 11 0 R 12 0 R 26 0 R 90 0 R] >>"},
+		{7, "<< /Custom 19 0 R >>"},
+		{8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)},
+		{9, "<< /Nums 27 0 R >>"},
+		{10, "<< /Type /StructElem /S /Custom /P 5 0 R >>"},
+		{11, "<< /Type /StructElem /S 14 0 R /P 5 0 R /Pg 3 0 R /K 15 0 R >>"},
+		{12, "null"},
+		{13, "[10 0 R 11 0 R]"},
+		{14, "/P"},
+		{15, "[0 1 28 0 R]"},
+		{16, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>"},
+		{17, "<< /Marked 29 0 R >>"},
+		{18, "(en)"},
+		{19, "/P"},
+		{20, "0"},
+		{21, "[3 0 R 16 0 R]"},
+		{22, "<< /Properties 23 0 R >>"},
+		{23, "<< /M0 24 0 R >>"},
+		{24, "<< /MCID 25 0 R >>"},
+		{25, "1"},
+		{26, "% nothing but a comment"},
+		{27, "[0 13 0 R 1 11 0 R]"},
+		{28, "<< /Type /OBJR /Obj 30 0 R >>"},
+		{29, "true"},
+		{30, "<< /Type /Annot /StructParent 31 0 R >>"},
+		{31, "1"},
+	}
+}
+
+// uaDamageRules names, per object of uaDamageObjects, a rule that has to say it
+// could not read the object.
+var uaDamageRules = map[int]string{
+	2: "mcid-in-parent-tree", 3: "mcid-in-parent-tree", 5: "struct-tree-root", 7: "struct-type-standard",
+	8: "mcid-in-parent-tree", 9: "mcid-in-parent-tree", 10: "struct-elem-type", 11: "struct-elem-type",
+	13: "mcid-in-parent-tree", 14: "struct-elem-type", 15: "struct-elem-type", 16: "mcid-in-parent-tree",
+	17: "marked", 18: "lang", 19: "struct-type-standard", 20: "mcid-in-parent-tree", 21: "mcid-in-parent-tree",
+	22: "mcid-in-parent-tree", 23: "mcid-in-parent-tree", 24: "mcid-in-parent-tree", 25: "mcid-in-parent-tree",
+	27: "mcid-in-parent-tree", 28: "struct-elem-type", 29: "marked", 30: "objr-struct-parent", 31: "objr-struct-parent",
+}
+
+// uaMemberPDF lays out objs with object num inside object stream 50, indexed by
+// cross-reference stream 51.
+func uaMemberPDF(objs []rawObj, num int) []byte {
+	const size = 52
+	rows := [size][3]int{0: {0, 0, 255}}
+	out := []byte("%PDF-1.7\n")
+	add := func(n int, body string) {
+		rows[n] = [3]int{1, len(out), 0}
+		out = fmt.Appendf(out, "%d 0 obj\n%s\nendobj\n", n, body)
+	}
+	for _, o := range objs {
+		if o.num != num {
+			add(o.num, o.body)
+			continue
 		}
-		for i := range all {
-			if all[i].num == num {
-				all[i].body = body
-			}
-		}
-		return rawPDF(all...)
+		head := fmt.Sprintf("%d 0 ", num)
+		add(50, fmt.Sprintf("<< /Type /ObjStm /N 1 /First %d /Length %d >>\nstream\n%s%s\nendstream", len(head), len(head)+len(o.body), head, o.body))
+		rows[num] = [3]int{2, 50, 0}
+	}
+	start := len(out)
+	rows[51] = [3]int{1, start, 0}
+	var x []byte
+	for _, r := range rows {
+		x = append(x, byte(r[0]), byte(r[1]>>8), byte(r[1]), byte(r[2]))
+	}
+	return fmt.Appendf(out, "51 0 obj\n<< /Type /XRef /Size %d /W [1 2 1] /Root 1 0 R /Length %d >>\nstream\n%s\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", size, len(x), x, start)
+}
+
+// Whatever damages an object, and wherever it is stored, a profile run says it
+// could not be read. A missing object, an empty one and one written as null are
+// not damaged.
+func TestValidateUA_EveryDamagedObjectIsReported(t *testing.T) {
+	layouts := map[string]func([]rawObj, int) []byte{
+		"ordinary":      func(objs []rawObj, _ int) []byte { return rawPDF(objs...) },
+		"object stream": uaMemberPDF,
 	}
 	for _, profile := range []string{ProfilePDFUA1Structural, ProfilePDFUA2Structural} {
-		t.Run(profile, func(t *testing.T) {
-			if res := uaRunFile(t, profile, objs(0, "")); len(res.Problems) != 0 {
-				t.Fatalf("missing and null kids: problems %+v, want none", res.Problems)
-			}
-			for num, rule := range map[int]string{
-				2: "mcid-in-parent-tree", 3: "mcid-in-parent-tree", 5: "struct-tree-root", 7: "struct-type-standard",
-				8: "mcid-in-parent-tree", 9: "mcid-in-parent-tree", 10: "struct-elem-type", 14: "struct-elem-type",
-				15: "struct-elem-type", 17: "marked", 18: "lang",
-			} {
-				found := false
-				for _, p := range uaRunFile(t, profile, objs(num, damaged)).Problems {
-					found = found || p.RuleID == rule && strings.Contains(p.Message, "could not be")
+		for layout, build := range layouts {
+			t.Run(profile+" "+layout, func(t *testing.T) {
+				for _, num := range []int{12, 26} {
+					if res := uaRunFile(t, profile, build(uaDamageObjects(), num)); len(res.Problems) != 0 {
+						t.Fatalf("intact file, object %d apart: problems %+v, want none", num, res.Problems)
+					}
 				}
-				if !found {
-					t.Errorf("object %d damaged: no %s problem saying it could not be read", num, rule)
+				for num, rule := range uaDamageRules {
+					if num == 8 && layout == "object stream" {
+						continue // a stream is never a member
+					}
+					for _, damaged := range []string{"<< /T (abc >>", "[ 1 2", "(abc", "foo bar baz", "nul", "nullx"} {
+						objs := uaDamageObjects()
+						for i := range objs {
+							if objs[i].num == num {
+								objs[i].body = damaged
+							}
+						}
+						found := false
+						res := uaRunFile(t, profile, build(objs, num))
+						for _, p := range res.Problems {
+							found = found || p.RuleID == rule && (strings.Contains(p.Message, "could not be read") || strings.Contains(p.Message, "could not be decoded"))
+						}
+						if !found {
+							t.Errorf("object %d as %q: no %s problem says it could not be read: %+v", num, damaged, rule, res.Problems)
+						}
+					}
 				}
-			}
-		})
+			})
+		}
+	}
+}
+
+// The keywords around a null object need no white space between them.
+func TestIsNullBody(t *testing.T) {
+	for text, want := range map[string]bool{
+		"1 0 obj\nnull\nendobj": true, "1 0 obj\nendobj": true, "1 0 obj null": true, "1 0 obj % c\n null % d\nendobj": true,
+		"1 0 obj\nnullendobj": true, "1 0 objnull endobj": true, "1 0 objendobj": true, "1 0 objnullendobj": true,
+		"1 0 obj": false, "1 0 obj\nnullx\nendobj": false, "1 0 obj foo endobj": false, "1 0 obj << >> endobj": false,
+		"1 0 objfoo endobj": false, "1 0 R null": false, "": false,
+	} {
+		if got := isNullBody(bufio.NewReader(strings.NewReader(text)), false); got != want {
+			t.Errorf("isNullBody(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// Two index entries with one offset leave the first member without text, which
+// is damage and not a null object.
+func TestValidateUA_ObjectStreamMemberWithoutTextIsUnreadable(t *testing.T) {
+	head, body := "10 0 11 0 ", "<< /Type /StructElem /S /P /P 5 0 R >>"
+	pdf := rawPDF(
+		rawObj{1, "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /Lang (en) /StructTreeRoot 5 0 R >>"},
+		rawObj{2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"},
+		rawObj{3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>"},
+		rawObj{5, "<< /Type /StructTreeRoot /K [10 0 R 11 0 R] >>"},
+	)
+	pdf = pdf[:bytes.LastIndex(pdf, []byte("xref\n0 "))]
+	rows := make([]byte, 0, 13*4)
+	row := func(typ, a, b int) { rows = append(rows, byte(typ), byte(a>>8), byte(a), byte(b)) }
+	at := func(n int) int { return bytes.Index(pdf, fmt.Appendf(nil, "\n%d 0 obj", n)) + 1 }
+	pdf = fmt.Appendf(pdf, "\n12 0 obj\n<< /Type /ObjStm /N 2 /First %d /Length %d >>\nstream\n%s%s\nendstream\nendobj\n", len(head), len(head)+len(body), head, body)
+	start := len(pdf)
+	for n := range 14 {
+		switch n {
+		case 1, 2, 3, 5, 12:
+			row(1, at(n), 0)
+		case 10, 11:
+			row(2, 12, n-10)
+		case 13:
+			row(1, start, 0)
+		default:
+			row(0, 0, 0)
+		}
+	}
+	pdf = fmt.Appendf(pdf, "13 0 obj\n<< /Type /XRef /Size 14 /W [1 2 1] /Root 1 0 R /Length %d >>\nstream\n%s\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", len(rows), rows, start)
+	for _, profile := range []string{ProfilePDFUA1Structural, ProfilePDFUA2Structural} {
+		if p := uaOnlyMessage(t, uaRunFile(t, profile, pdf), "struct-elem-type"); p.ObjRef != "10 0 R" || !strings.Contains(p.Message, "could not be read") {
+			t.Errorf("%s: finding %+v, want 10 0 R as unreadable", profile, p)
+		}
 	}
 }
 

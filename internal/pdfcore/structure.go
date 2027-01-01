@@ -301,6 +301,19 @@ func (w *structureWalker) unresolved(o pdfcpu_types.Object) string {
 	return "does not resolve to an object"
 }
 
+// notA says, as a clause that follows its name, why o is not want.
+func (w *structureWalker) notA(o pdfcpu_types.Object, want string) string {
+	return notA(w.tryDeref, o, want)
+}
+
+// notText is notA for a text-string entry whose value does not decode.
+func (w *structureWalker) notText(o pdfcpu_types.Object) string {
+	if err := w.readError(o); err != nil {
+		return "could not be read: " + err.Error()
+	}
+	return fmt.Sprintf("is %s that does not decode as a text string", objKind(w.deref(o)))
+}
+
 // unreadable is what mustDeref panics with when pdfcpu returns an error.
 type unreadable struct{ err error }
 
@@ -393,20 +406,20 @@ func (w *structureWalker) readCatalog(catalog pdfcpu_types.Dict) {
 		s, ok := decodeTextStringOK(v)
 		if !ok || !utf8.ValidString(s) {
 			s = textStringOrRaw(v)
-			w.problem("catalog", fmt.Sprintf("/Lang is %s that does not decode as a text string", objKind(v)))
+			w.problem("catalog", "/Lang "+w.notText(o))
 		}
 		r.DocLang = s
 	}
 	if o, found := catalog.Find("MarkInfo"); found {
 		mi, ok := w.deref(o).(pdfcpu_types.Dict)
 		if !ok {
-			w.problem("catalog", fmt.Sprintf("/MarkInfo is %s, not a dictionary", objKind(w.deref(o))))
+			w.problem("catalog", "/MarkInfo "+w.notA(o, "a dictionary"))
 		} else if mo, found := mi.Find("Marked"); found {
 			if b, ok := w.deref(mo).(pdfcpu_types.Boolean); ok {
 				v := b.Value()
 				r.Marked = &v
 			} else {
-				w.problem("catalog", fmt.Sprintf("/MarkInfo /Marked is %s, not a boolean", objKind(w.deref(mo))))
+				w.problem("catalog", "/MarkInfo /Marked "+w.notA(mo, "a boolean"))
 			}
 		}
 	}
@@ -500,7 +513,7 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 			v := int(n)
 			r.ParentTreeNextKey = &v
 		} else {
-			w.problem(where, fmt.Sprintf("/ParentTreeNextKey is %s, not an integer", objKind(w.deref(o))))
+			w.problem(where, "/ParentTreeNextKey "+w.notA(o, "an integer"))
 		}
 	}
 	if o, found := root.Find("ParentTree"); found && o != nil {
@@ -510,7 +523,7 @@ func (w *structureWalker) readRoot(root pdfcpu_types.Dict, where string) {
 			r.ParentTreeRef = refString(ref)
 			ptWhere += " " + r.ParentTreeRef
 		}
-		entries, problems, incomplete := walkNumberTree(w.ctx, o, ptWhere)
+		entries, problems, incomplete := walkNumberTree(w.tryDeref, o, ptWhere)
 		w.parentTree = entries
 		r.Problems = append(r.Problems, problems...)
 		r.parentTreeIncomplete = incomplete
@@ -657,7 +670,7 @@ func (w *structureWalker) mcrKid(d pdfcpu_types.Dict, owner string, page int) *S
 		default:
 			k.StmRef = refString(ref)
 			if _, isStream := w.deref(ref).(pdfcpu_types.StreamDict); !isStream {
-				errs = append(errs, fmt.Sprintf("/Stm %s is %s, not a stream", k.StmRef, objKind(w.deref(ref))))
+				errs = append(errs, fmt.Sprintf("/Stm %s %s", k.StmRef, w.notA(ref, "a stream")))
 			}
 		}
 	}
@@ -666,7 +679,7 @@ func (w *structureWalker) mcrKid(d pdfcpu_types.Dict, owner string, page int) *S
 	case !found:
 		errs = append(errs, "MCR has no /MCID")
 	case !isInt:
-		errs = append(errs, fmt.Sprintf("MCR /MCID is %s, not an integer", objKind(w.deref(mcidObj))))
+		errs = append(errs, "MCR /MCID "+w.notA(mcidObj, "an integer"))
 	case n < 0:
 		errs = append(errs, fmt.Sprintf("MCR /MCID %d is negative", n))
 	default:
@@ -745,7 +758,7 @@ func (w *structureWalker) objLink(td pdfcpu_types.Dict, owner string) (link stri
 	}
 	n, ok := w.deref(o).(pdfcpu_types.Integer)
 	if !ok {
-		return fmt.Sprintf("/StructParent is %s, not an integer", objKind(w.deref(o))), false
+		return "/StructParent " + w.notA(o, "an integer"), false
 	}
 	key := int(n)
 	if !w.report.HasParentTree {
@@ -977,7 +990,7 @@ func (w *structureWalker) textField(key string, o pdfcpu_types.Object) (string, 
 	if s, ok := decodeTextStringOK(v); ok && utf8.ValidString(s) {
 		return s, ""
 	}
-	return textStringOrRaw(v), fmt.Sprintf("/%s is %s that does not decode as a text string", key, objKind(v))
+	return textStringOrRaw(v), "/" + key + " " + w.notText(o)
 }
 
 // readPageParentTree reads a page's /StructParents and its ParentTree array.
@@ -988,7 +1001,7 @@ func (w *structureWalker) readPageParentTree(leaf *pageLeaf, sp *StructPage) {
 	}
 	n, ok := w.deref(o).(pdfcpu_types.Integer)
 	if !ok {
-		sp.ParentTreeErr = fmt.Sprintf("/StructParents is %s, not an integer", objKind(w.deref(o)))
+		sp.ParentTreeErr = "/StructParents " + w.notA(o, "an integer")
 		return
 	}
 	key := int(n)
@@ -1008,7 +1021,7 @@ func (w *structureWalker) readPageParentTree(leaf *pageLeaf, sp *StructPage) {
 	}
 	arr, ok := w.deref(v).(pdfcpu_types.Array)
 	if !ok {
-		sp.ParentTreeErr = fmt.Sprintf("ParentTree key %d is %s, not an array", key, objKind(w.deref(v)))
+		sp.ParentTreeErr = fmt.Sprintf("ParentTree key %d %s", key, w.notA(v, "an array"))
 		return
 	}
 	for i, slot := range arr {
@@ -1139,17 +1152,26 @@ func (w *structureWalker) decodeStream(d *DocumentState, id string) decodedStrea
 // Callers hold pdfMu, and so does every call of the returned lookup.
 func (w *structureWalker) propertyLookup(leaf *pageLeaf) propertyLookup {
 	var props pdfcpu_types.Dict
-	if res, ok := w.deref(leaf.attrs.resources).(pdfcpu_types.Dict); ok {
+	unread := ""
+	if re := leaf.attrs.resourcesErr; re != nil {
+		unread = "/Resources of " + re.node + " could not be read: " + re.err.Error()
+	} else if res, ok := w.deref(leaf.attrs.resources).(pdfcpu_types.Dict); ok {
+		if err := w.readError(res["Properties"]); err != nil {
+			unread = "/Resources /Properties could not be read: " + err.Error()
+		}
 		props, _ = w.deref(res["Properties"]).(pdfcpu_types.Dict)
 	}
 	return func(name string) (pdfcpu_types.Object, error) {
+		if unread != "" {
+			return nil, fmt.Errorf("property list /%s not looked up: %s", nameText(name), unread)
+		}
 		entry, found := props.Find(name)
 		if !found {
 			return nil, fmt.Errorf("property list /%s not found in /Resources /Properties", nameText(name))
 		}
 		pl, ok := w.deref(entry).(pdfcpu_types.Dict)
 		if !ok {
-			return nil, fmt.Errorf("property list /%s is %s, not a dictionary", nameText(name), objKind(w.deref(entry)))
+			return nil, fmt.Errorf("property list /%s %s", nameText(name), w.notA(entry, "a dictionary"))
 		}
 		mcid, found := pl.Find("MCID")
 		if !found {
