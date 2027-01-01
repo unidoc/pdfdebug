@@ -12,9 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
-
 	pdfcpu_model "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	pdfcpu_types "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
 // Objects that exist but cannot be parsed: the PDF/UA profiles and the
@@ -485,6 +484,34 @@ func TestUnreadableObjects_ReadsAreBounded(t *testing.T) {
 		pdf := []byte("%PDF-1.7\n100 0 obj\nendobjx" + strings.Repeat(" ", size) + "\nendobj\n")
 		if _, n, _ := run(t, pdf, func(int) int { return 9 }); n > 4*size {
 			t.Errorf("read %d bytes for one object of %d", n, size)
+		}
+	})
+	t.Run("one object-stream member", func(t *testing.T) {
+		_, doc := openUnvalidated(t, rawPDF(rawObj{1, rawCatalog}, rawObj{2, "<< /Type /Pages /Kids [] /Count 0 >>"}))
+		pctx := doc.PDFContext
+		stream := 50
+		text := []byte("foo" + strings.Repeat(" ", size))
+		osd := pdfcpu_types.ObjectStreamDict{}
+		for range entries {
+			osd.ObjArray = append(osd.ObjArray, pdfcpu_types.NewLazyObjectStreamObject(&osd, 0, len(text), func(context.Context, string) (pdfcpu_types.Object, error) {
+				return nil, nil
+			}))
+		}
+		osd.Content = text
+		pctx.Table[stream] = &pdfcpu_model.XRefTableEntry{Object: osd}
+		for i := range 2 * entries {
+			index := i % entries
+			pctx.Table[100+i] = &pdfcpu_model.XRefTableEntry{ObjectStream: &stream, ObjectStreamInd: &index}
+		}
+		spent := 0
+		failed := unreadableObjects(pctx, bytes.NewReader(nil))
+		for _, err := range failed {
+			if errors.Is(err, errSyntaxReadBudget) {
+				spent++
+			}
+		}
+		if most := 2 * int(syntaxReadBudget(pctx)/size+1); len(failed) != 2*entries || spent < 2*entries-most {
+			t.Errorf("%d of %d entries unreadable, %d of them for the spent budget, want all and at least %d", len(failed), 2*entries, spent, 2*entries-most)
 		}
 	})
 	t.Run("offsets inside one comment", func(t *testing.T) {
